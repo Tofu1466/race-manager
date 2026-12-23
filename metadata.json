@@ -1,0 +1,6 @@
+{
+  "name": "Monaco Pit Wall",
+  "description": "Modulares Singleplayer F1 Pit-Wall Webgame in einem detailreichen 2D Top-Down Diorama des Circuit de Monaco.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Monaco Pit Wall — F1 Strategie-Game</title>
+    <meta name="description" content="Modulares Singleplayer F1 Pit-Wall Webgame in einem detailreichen 2D Top-Down Diorama des Circuit de Monaco." />
+    <meta property="og:title" content="Monaco Pit Wall — F1 Strategie-Game" />
+    <meta property="og:description" content="Steuere Reifen, Pace, Boxenstopps und Wetterstrategie live an der Boxenmauer von Monaco." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body data-state="title">
+    <div id="app" class="app-shell">
+      <!-- Vollflächiges 2D Top-Down Diorama (100vw × 100dvh) -->
+      <div class="canvas-stage" id="canvasStage">
+        <canvas id="raceCanvas" data-testid="race-canvas" aria-label="Circuit de Monaco Rennstrecke"></canvas>
+      </div>
+
+      <!-- Broadcast Top-Zone (Flow-Container: Bar + Funkspruch + Flagge + Rotate-Banner überlappen sich NIE) -->
+      <div id="hudTopStack" class="hud-top-stack hidden">
+        <!-- Angedockte obere F1-TV Broadcast-Leiste -->
+        <header id="hudTop" class="hud-top" aria-label="Live-Timing">
+          <div class="timing-strip">
+            <div class="brand-pip" aria-hidden="true">
+              <span class="brand-pip-red"></span>
+              <span id="hudTrackCode" class="brand-pip-code">MON</span>
+            </div>
+            <div class="timing-primary">
+              <span class="kicker">POS</span>
+              <span id="hudPos" class="hero-val">P10</span>
+            </div>
+            <div class="timing-divider"></div>
+            <div class="timing-cell">
+              <span class="kicker">RUNDE</span>
+              <span id="hudLap" class="metric-val">1/12</span>
+            </div>
+            <div class="timing-divider"></div>
+            <div class="timing-cell">
+              <span class="kicker">VORN</span>
+              <span id="hudGapAhead" class="metric-val">+0.0s</span>
+            </div>
+            <div class="timing-cell hide-xs">
+              <span class="kicker">HINT</span>
+              <span id="hudGapBehind" class="metric-val">-0.0s</span>
+            </div>
+            <div class="timing-divider hide-xs-weather-sep"></div>
+            <div class="timing-cell weather-cell" id="hudWeatherBox">
+              <svg id="hudWeatherIcon" class="weather-icon" viewBox="0 0 24 24" aria-hidden="true"></svg>
+              <div class="weather-text">
+                <span id="hudWeatherLabel" class="metric-val weather-name">Trocken</span>
+                <span id="hudForecast" class="micro-val">Stabil</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud-utilities">
+            <button id="btnTowerToggle" class="icon-btn tower-toggle-btn" type="button" title="Live-Timing-Tower öffnen" aria-label="Live-Timing-Tower öffnen" aria-expanded="false" aria-controls="timingTower">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 6h16M4 12h11M4 18h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <span class="tower-btn-label">Tower</span>
+            </button>
+            <button id="btnCamera" class="icon-btn" type="button" title="Kamera umschalten (C)" aria-label="Kamera umschalten">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                <circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/>
+              </svg>
+              <span id="cameraLabel" class="btn-tiny-label">Übersicht</span>
+            </button>
+            <button id="btnMute" class="icon-btn" type="button" title="Ton an/aus" aria-label="Ton umschalten">
+              <svg id="iconSound" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M11 5L6 9H3v6h3l5 4V5z" fill="currentColor"/>
+                <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <button id="btnFullscreen" class="icon-btn hide-compact" type="button" title="Vollbildmodus (F)" aria-label="Vollbildmodus umschalten">
+              <svg class="icon-fs-enter" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <svg class="icon-fs-exit hidden" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <button id="btnLogs" class="icon-btn" type="button" title="Diagnose-Logs anzeigen &amp; exportieren" aria-label="Diagnose-Logs öffnen">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <rect x="9" y="3" width="6" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="2"/>
+                <path d="M9 12h6M9 16h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <span class="btn-tiny-label">Logs</span>
+            </button>
+            <button id="btnPause" class="icon-btn icon-btn-pause" type="button" title="Pause (P)" aria-label="Pause">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="6" y="5" width="4" height="14" rx="0.5" fill="currentColor"/>
+                <rect x="14" y="5" width="4" height="14" rx="0.5" fill="currentColor"/>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Eigene Sub-Flow-Zone unter der Top-Bar (Funkspruch + Flagge + Querformat-Hinweis) -->
+        <div class="hud-subrow">
+          <!-- Team-Radio Ticker (kompakt, klickbar für Protokoll) -->
+          <div id="radioTicker" class="radio-ticker" aria-live="polite">
+            <button id="radioToggleBtn" class="radio-header-btn" type="button" aria-expanded="false">
+              <span class="radio-tag">
+                <svg viewBox="0 0 24 24" aria-hidden="true" class="radio-icon">
+                  <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" fill="currentColor"/>
+                  <path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                <span id="radioSpeaker">INGENIEUR</span>
+              </span>
+              <span id="radioMessage" class="radio-msg">Bereit für den Start in Monaco.</span>
+            </button>
+            <div id="radioHistory" class="radio-history hidden" role="log" aria-label="Team-Radio-Verlauf"></div>
+          </div>
+
+          <!-- Broadcast Flaggen-Banner (erscheint bei SC / Gelber Flagge / Letzter Runde) -->
+          <div id="flagBanner" class="flag-banner hidden" role="status" aria-live="polite">
+            <span id="flagBannerLabel" class="flag-banner-text">SAFETY CAR</span>
+          </div>
+
+          <!-- Wegklickbarer Querformat-Hinweis (nur Mobil-Hochformat) -->
+          <div id="hudRotateBanner" class="rotate-hint-banner hidden" role="note" aria-label="Querformat-Empfehlung">
+            <svg class="rotate-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="3" width="10" height="16" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M19 8a7 7 0 0 1 1 8m-1-8-2.5 1.2M19 8l1.2 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="rotate-text">Für das beste Pit-Wall-Erlebnis: <strong>Querformat empfohlen</strong></span>
+            <button id="btnDismissRotate" class="rotate-dismiss" type="button" aria-label="Hinweis ausblenden">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live-Timing Tower (Desktop fix rechts; Mobil über Tower-Button umschaltbar) -->
+      <aside id="timingTower" class="timing-tower hidden" aria-label="Live-Klassifizierung">
+        <div class="tower-head">
+          <span class="tower-title">LIVE TIMING</span>
+          <span class="tower-sub">P1–20</span>
+          <button id="btnCloseTower" class="tower-close-btn" type="button" aria-label="Timing-Tower schließen">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <div id="timingTowerRows" class="tower-rows"></div>
+      </aside>
+
+      <!-- Live Pit-Wall Kommandodeck (unten, vollflächig angedockt) -->
+      <footer id="hudBottom" class="hud-bottom hidden" aria-label="Strategie-Steuerung">
+        <div class="control-deck">
+          <!-- Links: Reifendaten + Lebensdauer + kompakter Temperatur-Balken -->
+          <div class="deck-group tyre-status-group">
+            <div class="tyre-ring-badge" id="currentTyreBadge" title="Aktueller Reifensatz">
+              <span id="currentTyreLetter">M</span>
+            </div>
+            <div class="tyre-bars">
+              <div class="tyre-bar-head">
+                <span class="kicker">REIFEN</span>
+                <span id="hudTyreLife" class="mono-val">100%</span>
+              </div>
+              <div class="tyre-bar-track" aria-label="Reifenverschleiß">
+                <div id="hudTyreBar" class="tyre-bar-fill"></div>
+              </div>
+              <div class="tyre-temp-line">
+                <span id="hudTyreTemp" class="micro-val temp-num">84°C</span>
+                <div class="temp-bar-track" aria-label="Reifentemperatur">
+                  <div id="hudTyreTempBar" class="temp-bar-fill"></div>
+                </div>
+                <span id="hudSpeedKmh" class="micro-val speed-num">0 km/h</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="deck-divider" aria-hidden="true"></div>
+
+          <!-- Mitte: Kompakte Pace & Nächster-Reifen Switches -->
+          <div class="deck-switches">
+            <div class="deck-group pace-group">
+              <span class="kicker group-label">PACE</span>
+              <div class="segmented" role="group" aria-label="Pace-Modus">
+                <button class="seg-btn" type="button" data-pace="CONSERVE">Save</button>
+                <button class="seg-btn active" type="button" data-pace="NEUTRAL">Neutral</button>
+                <button class="seg-btn" type="button" data-pace="PUSH">Push</button>
+              </div>
+            </div>
+
+            <div class="deck-group next-group">
+              <span class="kicker group-label">NÄCHSTER</span>
+              <div class="compound-picker" role="group" aria-label="Nächste Reifenmischung">
+                <button class="comp-btn" type="button" data-next="SOFT" title="Soft (schnell, hoher Verschleiß)">S</button>
+                <button class="comp-btn active" type="button" data-next="MEDIUM" title="Medium (ausgewogen)">M</button>
+                <button class="comp-btn" type="button" data-next="HARD" title="Hard (haltbar)">H</button>
+                <button class="comp-btn" type="button" data-next="INTER" title="Intermediate (Regen)">I</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="deck-divider" aria-hidden="true"></div>
+
+          <!-- Rechts: Markanter BOX-Trigger + Tempo -->
+          <div class="deck-actions">
+            <div class="deck-group box-action-group">
+              <button id="btnBoxCall" class="box-btn" type="button">
+                <span id="btnBoxLabel">BOX, BOX!</span>
+                <span id="btnBoxSub" class="box-btn-sub">Auf Medium</span>
+              </button>
+            </div>
+
+            <div class="deck-group speed-group">
+              <span class="kicker group-label">TEMPO</span>
+              <div class="segmented speed-seg" role="group" aria-label="Simulationsgeschwindigkeit">
+                <button class="seg-btn speed-btn active" type="button" data-speed="1">1×</button>
+                <button class="seg-btn speed-btn" type="button" data-speed="2">2×</button>
+                <button class="seg-btn speed-btn" type="button" data-speed="4">4×</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </footer>
+
+      <!-- 1. Start-Screen Overlay -->
+      <section id="startScreen" class="overlay-screen" aria-label="Startbildschirm">
+        <div class="start-panel broadcast-panel">
+          <div class="panel-accent-bar" aria-hidden="true"></div>
+          <div class="start-header">
+            <div class="brand-lockup">
+              <svg id="startTrackEmblem" class="track-emblem" viewBox="0 0 120 74" aria-hidden="true">
+                <path d="M18 52 L28 32 L42 12 Q46 9 50 14 L72 34 Q78 39 81 30 L82 18 L96 17 Q99 22 93 34 Q92 42 98 37 Q101 25 106 27 Q110 34 104 40 Q88 53 72 47 L56 32 L46 24 L36 42 L31 58 Q26 67 19 64 Q14 59 18 52 Z" fill="none" stroke="#e10600" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M104 40 Q88 53 72 47" fill="none" stroke="#38bdf8" stroke-width="4.6" stroke-linecap="round"/>
+                <circle cx="29" cy="30" r="3.4" fill="#fde047"/>
+              </svg>
+              <div class="brand-copy">
+                <span class="kicker brand-kicker">GRAND PRIX STRATEGIE · PIT WALL</span>
+                <h1 id="startTrackTitle" class="display-title">MONACO PIT WALL</h1>
+                <p id="startTrackSubtitle" class="subtitle">Circuit de Monaco · 12 Runden · 20 Fahrer · Start P10</p>
+              </div>
+            </div>
+            <button id="btnStartFullscreen" class="icon-btn start-fs-btn" type="button" title="Vollbildmodus (F)" aria-label="Vollbildmodus umschalten">
+              <svg class="icon-fs-enter" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <svg class="icon-fs-exit hidden" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Querformat-Hinweis im Startscreen (nur Mobil-Hochformat) -->
+          <div class="rotate-hint-inline" role="note">
+            <svg class="rotate-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="3" width="10" height="16" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M19 8a7 7 0 0 1 1 8m-1-8-2.5 1.2M19 8l1.2 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Für das beste Pit-Wall-Erlebnis: <strong>Querformat empfohlen</strong></span>
+          </div>
+
+          <div class="start-section">
+            <span class="kicker">STRECKE WÄHLEN</span>
+            <div class="start-track-grid" role="radiogroup" aria-label="Streckenwahl">
+              <button class="start-track-card selected" type="button" data-track-slot="monaco" role="radio" aria-checked="true">
+                <span class="track-slot-head">
+                  <span class="track-slot-code">MON</span>
+                  <span class="track-slot-badge live">AKTIV</span>
+                </span>
+                <strong>Monaco</strong>
+                <small>3,337 km · 12 Rd.</small>
+              </button>
+              <button class="start-track-card" type="button" data-track-slot="baku" role="radio" aria-checked="false">
+                <span class="track-slot-head">
+                  <span class="track-slot-code">BAK</span>
+                  <span class="track-slot-badge live">AKTIV</span>
+                </span>
+                <strong>Baku</strong>
+                <small>6,003 km · 9 Rd.</small>
+              </button>
+              <button class="start-track-card placeholder" type="button" data-track-slot="tba-3" role="radio" aria-checked="false" aria-disabled="true" disabled>
+                <span class="track-slot-head">
+                  <span class="track-slot-code">SL3</span>
+                  <span class="track-slot-badge">BALD</span>
+                </span>
+                <strong>Platzhalter 3</strong>
+                <small>Strecke folgt</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="start-section">
+            <span class="kicker">STARTREIFEN WÄHLEN</span>
+            <div class="start-tyre-grid" role="radiogroup" aria-label="Startreifen">
+              <button class="start-tyre-card" type="button" data-start-tyre="SOFT" role="radio" aria-checked="false">
+                <span class="tyre-disc soft">S</span>
+                <strong>Soft</strong>
+                <small>Max. Speed · 4–5 Rd.</small>
+              </button>
+              <button class="start-tyre-card selected" type="button" data-start-tyre="MEDIUM" role="radio" aria-checked="true">
+                <span class="tyre-disc medium">M</span>
+                <strong>Medium</strong>
+                <small>Ausgewogen · ca. 7 Rd.</small>
+              </button>
+              <button class="start-tyre-card" type="button" data-start-tyre="HARD" role="radio" aria-checked="false">
+                <span class="tyre-disc hard">H</span>
+                <strong>Hard</strong>
+                <small>Dauerläufer · ca. 10 Rd.</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="start-cta-stack">
+            <button id="btnStartRace" class="primary-cta" type="button" data-start="true">
+              Rennen starten
+            </button>
+            <div class="start-secondary-row">
+              <button id="btnOpenTutorial" class="secondary-cta tutorial-cta" type="button">
+                Tutorial &amp; Minigames
+              </button>
+              <button id="btnOpenMapPreview" class="secondary-cta tutorial-cta preview-cta" type="button">
+                Map-Vorschau
+              </button>
+            </div>
+          </div>
+
+          <p class="control-hint">
+            Leertaste / Tippen bei Start &amp; Boxenstopp · P Pause · C Kamera · F Vollbild
+          </p>
+        </div>
+      </section>
+
+      <!-- Map-Vorschau Leiste -->
+      <div id="mapPreviewBar" class="map-preview-bar hidden" role="toolbar" aria-label="Map-Vorschau">
+        <div class="preview-info">
+          <span id="previewKicker" class="kicker">MAP-VORSCHAU · 3,337 KM</span>
+          <strong id="previewTitle" class="preview-title">Circuit de Monaco · Kurven 1–19</strong>
+        </div>
+        <div class="preview-actions">
+          <button id="btnPreviewLabels" class="preview-toggle active" type="button" aria-pressed="true">
+            Kurven 1–19
+          </button>
+          <button id="btnPreviewLine" class="preview-toggle active" type="button" aria-pressed="true">
+            Ideallinie
+          </button>
+          <button id="btnCloseMapPreview" class="preview-back-btn" type="button">
+            Zurück
+          </button>
+        </div>
+      </div>
+
+      <!-- Tutorial & Minigame-Test-Overlay -->
+      <section id="tutorialOverlay" class="overlay-screen hidden" aria-label="Tutorial und Minigames">
+        <div class="tutorial-panel broadcast-panel">
+          <div class="panel-accent-bar" aria-hidden="true"></div>
+          <div class="tutorial-head">
+            <div>
+              <span class="kicker">ANLEITUNG &amp; TRAINING</span>
+              <h2 class="modal-title tutorial-title">Minigames kennenlernen</h2>
+            </div>
+            <button id="btnCloseTutorial" class="icon-btn" type="button" aria-label="Tutorial schließen">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="tutorial-cards">
+            <div class="tutorial-card">
+              <div class="tutorial-card-body">
+                <span class="kicker">MINIGAME 1</span>
+                <h3>Startampel-Reaktion</h3>
+                <p>5 rote Lichter gehen nacheinander an. Nach einer kurzen Pause erlöschen alle Lichter – drücke sofort <strong>LAUNCH!</strong> oder die <strong>Leertaste</strong>. Zu früh = Frühstart, zu spät = Wheelspin.</p>
+              </div>
+              <button id="btnTestStart" class="tutorial-test-btn" type="button">Startampel testen</button>
+            </div>
+
+            <div class="tutorial-card">
+              <div class="tutorial-card-body">
+                <span class="kicker">MINIGAME 2</span>
+                <h3>Boxenstopp-Timing</h3>
+                <p>Auf jedem der 4 Räder (VL, VR, HL, HR) läuft ein Ring nach innen. Tippe oder drücke <strong>Leertaste</strong>, sobald er im <strong>grünen Bereich</strong> ist. Im Rennen pausiert der Zeitraffer automatisch auf <strong>1×</strong>.</p>
+              </div>
+              <button id="btnTestPit" class="tutorial-test-btn" type="button">Boxenstopp testen</button>
+            </div>
+          </div>
+
+          <p class="tutorial-tip">
+            Strategie-Tipp: Bei <strong>Regen</strong> früh auf <strong>Inter (I)</strong> wechseln. Bei <strong>Safety Car</strong> kostet ein Boxenstopp deutlich weniger Zeit.
+          </p>
+
+          <button id="btnTutorialBack" class="secondary-cta" type="button">Zurück zum Start</button>
+        </div>
+      </section>
+
+      <!-- 2. Start-Ampel-Minigame Overlay -->
+      <section id="lightsOverlay" class="overlay-screen lights-overlay hidden" aria-label="Startampel">
+        <div class="lights-panel broadcast-panel">
+          <div class="panel-accent-bar" aria-hidden="true"></div>
+          <div class="gantry-title" id="lightsStatusText">BEREIT MACHEN</div>
+          <div class="lights-gantry" aria-hidden="true">
+            <div class="light-pod" data-light="1"><span class="bulb"></span><span class="bulb"></span></div>
+            <div class="light-pod" data-light="2"><span class="bulb"></span><span class="bulb"></span></div>
+            <div class="light-pod" data-light="3"><span class="bulb"></span><span class="bulb"></span></div>
+            <div class="light-pod" data-light="4"><span class="bulb"></span><span class="bulb"></span></div>
+            <div class="light-pod" data-light="5"><span class="bulb"></span><span class="bulb"></span></div>
+          </div>
+          <button id="btnLaunch" class="launch-btn" type="button">LAUNCH!</button>
+          <p class="lights-hint">Wenn alle 5 Lichter ausgehen: sofort tippen oder Leertaste drücken</p>
+          <div id="launchFeedback" class="launch-feedback hidden">
+            <span id="launchTimeVal" class="launch-time">0.214 s</span>
+            <span id="launchRatingVal" class="launch-rating">BLITZSTART!</span>
+          </div>
+          <div id="lightsPracticeActions" class="practice-actions hidden">
+            <button id="btnLightsRetry" class="tutorial-test-btn" type="button">Nochmal testen</button>
+            <button id="btnLightsExitPractice" class="secondary-cta compact-cta" type="button">Zurück</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Boxengassen-Minigame Overlay -->
+      <section id="pitOverlay" class="overlay-screen pit-overlay hidden" aria-label="Boxenstopp-Minigame">
+        <div class="pit-panel broadcast-panel">
+          <div class="panel-accent-bar accent-cyan" aria-hidden="true"></div>
+          <div class="pit-head">
+            <div>
+              <span class="kicker"><span id="pitModeKicker">BOXENSTOPP</span> · <span id="pitNextCompoundLabel">MEDIUM</span></span>
+              <h2 class="pit-title">Alle 4 Räder im grünen Ring treffen!</h2>
+            </div>
+            <div class="pit-timer-box">
+              <span class="kicker">ZEIT</span>
+              <span id="pitLiveTimer" class="pit-timer-val">0.00s</span>
+            </div>
+          </div>
+
+          <div class="pit-car-stage">
+            <svg class="pit-car-svg" viewBox="0 0 180 260" aria-hidden="true">
+              <path d="M90 12 L106 58 L118 82 L118 198 L104 234 L76 234 L62 198 L62 82 L74 58 Z" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+              <rect x="52" y="18" width="76" height="16" rx="3" fill="#334155"/>
+              <rect x="56" y="226" width="68" height="16" rx="2" fill="#334155"/>
+              <ellipse cx="90" cy="126" rx="14" ry="28" fill="#0f172a"/>
+              <circle cx="90" cy="124" r="9" fill="#fde047"/>
+            </svg>
+
+            <button class="wheel-target" type="button" data-wheel="0" aria-label="Vorne links wechseln">
+              <svg class="ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="ring-track" cx="50" cy="50" r="38" />
+                <circle class="ring-green" cx="50" cy="50" r="24" />
+                <circle class="ring-moving" cx="50" cy="50" r="46" />
+              </svg>
+              <span class="wheel-core">VL</span>
+              <span class="wheel-result"></span>
+            </button>
+
+            <button class="wheel-target" type="button" data-wheel="1" aria-label="Vorne rechts wechseln">
+              <svg class="ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="ring-track" cx="50" cy="50" r="38" />
+                <circle class="ring-green" cx="50" cy="50" r="24" />
+                <circle class="ring-moving" cx="50" cy="50" r="46" />
+              </svg>
+              <span class="wheel-core">VR</span>
+              <span class="wheel-result"></span>
+            </button>
+
+            <button class="wheel-target" type="button" data-wheel="2" aria-label="Hinten links wechseln">
+              <svg class="ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="ring-track" cx="50" cy="50" r="38" />
+                <circle class="ring-green" cx="50" cy="50" r="24" />
+                <circle class="ring-moving" cx="50" cy="50" r="46" />
+              </svg>
+              <span class="wheel-core">HL</span>
+              <span class="wheel-result"></span>
+            </button>
+
+            <button class="wheel-target" type="button" data-wheel="3" aria-label="Hinten rechts wechseln">
+              <svg class="ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="ring-track" cx="50" cy="50" r="38" />
+                <circle class="ring-green" cx="50" cy="50" r="24" />
+                <circle class="ring-moving" cx="50" cy="50" r="46" />
+              </svg>
+              <span class="wheel-core">HR</span>
+              <span class="wheel-result"></span>
+            </button>
+          </div>
+
+          <button id="btnPitTap" class="pit-tap-btn" type="button">
+            RAD FESTZIEHEN (Tippen / Leertaste)
+          </button>
+          <p id="pitStatusMsg" class="pit-status-msg">Warte auf grünen Timing-Ring…</p>
+          <div id="pitPracticeActions" class="practice-actions hidden">
+            <button id="btnPitRetry" class="tutorial-test-btn" type="button">Nochmal testen</button>
+            <button id="btnPitExitPractice" class="secondary-cta compact-cta" type="button">Zurück</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pause Modal -->
+      <section id="pauseOverlay" class="overlay-screen hidden" aria-label="Pause">
+        <div class="modal-card broadcast-panel">
+          <div class="panel-accent-bar" aria-hidden="true"></div>
+          <span class="kicker">RENNEN PAUSIERT</span>
+          <h2 id="pauseTrackTitle" class="modal-title">Monaco Pit Wall</h2>
+          <div class="modal-actions">
+            <button id="btnResume" class="primary-cta" type="button">Weiterfahren</button>
+            <button id="btnRestartFromPause" class="secondary-cta" type="button">Neu starten</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Diagnose-Log Modal -->
+      <section id="diagOverlay" class="overlay-screen hidden" aria-label="Diagnose-Logs">
+        <div class="diag-panel broadcast-panel" role="dialog" aria-modal="true" aria-labelledby="diagTitle">
+          <div class="panel-accent-bar accent-cyan" aria-hidden="true"></div>
+          <div class="diag-head">
+            <div>
+              <span class="kicker">TELEMETRIE &amp; KOLLISION</span>
+              <h2 id="diagTitle" class="modal-title diag-title">Diagnose-Logs</h2>
+            </div>
+            <button id="btnCloseDiag" class="icon-btn" type="button" aria-label="Diagnose-Logs schließen">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+          <div id="diagSummaryGrid" class="diag-summary-grid"></div>
+          <label for="diagJsonOutput" class="kicker diag-label">JSON-LOG (LETZTE 120 EREIGNISSE)</label>
+          <textarea id="diagJsonOutput" class="diag-textarea" readonly spellcheck="false"></textarea>
+          <div class="diag-actions">
+            <button id="btnCopyDiag" class="primary-cta diag-btn" type="button">Log kopieren</button>
+            <button id="btnDownloadDiag" class="secondary-cta diag-btn" type="button">JSON laden</button>
+          </div>
+          <p id="diagStatus" class="diag-status" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <!-- 5. End-Scorecard -->
+      <section id="scorecardOverlay" class="overlay-screen hidden" aria-label="Renn-Ergebnis">
+        <div class="scorecard-panel broadcast-panel">
+          <div class="panel-accent-bar" aria-hidden="true"></div>
+          <div class="scorecard-top">
+            <div>
+              <span id="scoreTrackKicker" class="kicker">GRAND PRIX VON MONACO · 12 RUNDEN</span>
+              <h2 id="scoreFinishHeadline" class="score-headline">ZIELFLAGGE: P1</h2>
+            </div>
+            <div class="grade-badge" id="scoreGradeBox">
+              <span class="kicker">NOTE</span>
+              <span id="scoreGradeVal" class="grade-val">S+</span>
+            </div>
+          </div>
+
+          <p id="scoreGradeComment" class="score-comment">Meisterstück an der Boxenmauer!</p>
+
+          <div class="score-stats-grid">
+            <div class="stat-tile">
+              <span class="kicker">STARTREAKTION</span>
+              <strong id="scoreReaction">—</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="kicker">BESTER STOPP</span>
+              <strong id="scoreBestPit">—</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="kicker">BESTE RUNDE</span>
+              <strong id="scoreBestLap">—</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="kicker">STOPPS</span>
+              <strong id="scorePitCount">0</strong>
+            </div>
+          </div>
+
+          <div class="podium-strip" id="scoreTopFive" aria-label="Rennergebnis"></div>
+
+          <button id="btnPlayAgain" class="primary-cta" type="button" data-start="true">
+            Nochmal fahren
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
