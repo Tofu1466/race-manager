@@ -6,6 +6,7 @@
 
 import { monacoMap } from './maps/monaco.js';
 import { bakuMap } from './maps/baku.js';
+import { qatarMap } from './maps/qatar.js';
 import {
   createRaceEngine,
   TYRE_COMPOUNDS,
@@ -17,6 +18,7 @@ import { createRaceRenderer } from './renderer.js';
 const TRACK_MAPS = {
   monaco: monacoMap,
   baku: bakuMap,
+  qatar: qatarMap,
 };
 
 const TRACK_EMBLEMS = {
@@ -29,6 +31,11 @@ const TRACK_EMBLEMS = {
     <path d="M84 30 L108 19 L101 8 L64 23 L69 32 L54 39 L47 46 L42 38 L35 34 L17 45 L14 58 L26 67 L46 50 L62 40 L84 30 Z" fill="none" stroke="#e10600" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="M62 40 L106 20" fill="none" stroke="#38bdf8" stroke-width="4.4" stroke-linecap="round"/>
     <circle cx="92" cy="26" r="3.4" fill="#fde047"/>
+  `,
+  qatar: `
+    <path d="M98 60 L28 60 Q17 60 17 50 Q18 42 22 36 Q14 26 18 16 Q24 9 36 10 Q48 11 54 18 Q58 26 48 31 Q38 34 40 42 Q44 48 54 44 Q64 38 72 24 Q80 14 88 20 Q92 26 90 34 Q98 34 106 42 Q111 50 106 57 Q102 60 98 60 Z" fill="none" stroke="#8a1538" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M94 60 L30 60" fill="none" stroke="#38bdf8" stroke-width="4.4" stroke-linecap="round"/>
+    <circle cx="48" cy="60" r="3.4" fill="#fde047"/>
   `,
 };
 

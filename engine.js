@@ -611,6 +611,49 @@ export class RaceEngine {
     this.overtakeDifficulty = map.overtakeDifficulty ?? 0.85;
     this.safetyCarChance = map.safetyCarChance ?? 0.50;
 
+    // Boxengassen-Layout (funktioniert auf allen Maps: jede Team-Garage hat ihre eigene Bucht + Randversatz)
+    const pitWidth = map.pitLaneWidth ?? 18;
+    const pitMidPt = this.geometry.pitLane.sampleAtProgress(this.pitBoxStopProgress);
+    const pitBuilding = Array.isArray(map.buildings)
+      ? map.buildings.find((b) => b.type === 'pit_building')
+      : null;
+    if (pitBuilding) {
+      const sideDot = (pitBuilding.x - pitMidPt.x) * (-pitMidPt.ty) + (pitBuilding.y - pitMidPt.y) * pitMidPt.tx;
+      this.pitGarageSide = sideDot >= 0 ? 1 : -1;
+    } else {
+      this.pitGarageSide = map.pitSide === 'left' ? -1 : 1;
+    }
+    this.pitBoxLatOffsetPx = this.pitGarageSide * Math.min(5.0, pitWidth * 0.28);
+    this.pitFastLaneLatOffsetPx = -this.pitGarageSide * Math.min(3.4, pitWidth * 0.19);
+    this.pitBayStart = map.pitBoxRange?.start ?? 0.30;
+    this.pitBayEnd = map.pitBoxRange?.end ?? 0.68;
+    const bayCount = 10;
+    this.pitBayProgresses = Array.from(
+      { length: bayCount },
+      (_, i) => lerp(this.pitBayStart, this.pitBayEnd, (i + 0.5) / bayCount)
+    );
+    let playerBayIdx = 0;
+    let bestBayDist = Infinity;
+    for (let i = 0; i < bayCount; i++) {
+      const dist = Math.abs(this.pitBayProgresses[i] - this.pitBoxStopProgress);
+      if (dist < bestBayDist) {
+        bestBayDist = dist;
+        playerBayIdx = i;
+      }
+    }
+    this.playerPitBayIdx = playerBayIdx;
+    this.pitBoxStopProgress = this.pitBayProgresses[playerBayIdx];
+    const aiTeams = [...new Set(DRIVER_ROSTER.filter((d) => !d.isPlayer).map((d) => d.team))];
+    const freeBayIndices = [];
+    for (let i = 0; i < bayCount; i++) {
+      if (i !== playerBayIdx) freeBayIndices.push(i);
+    }
+    this.teamPitBayProgress = new Map();
+    aiTeams.forEach((team, idx) => {
+      const baySlot = freeBayIndices[idx % freeBayIndices.length];
+      this.teamPitBayProgress.set(team, this.pitBayProgresses[baySlot]);
+    });
+
     // Physikalische Fahrzeugabmessungen als 2D-Kapsel & normierte Streckenwerte (Anti-Clipping)
     const trackLen = Math.max(400, this.geometry.track.totalLength);
     const tw = map.trackWidth ?? 44;
@@ -741,31 +784,35 @@ export class RaceEngine {
   }
 
   _initWeather(opts) {
-    const rainChance = this.map.weatherProfile?.rainChance ?? 0.25;
-    // Für dynamischen Spielspaß: höhere effektive Regenwahrscheinlichkeit im Rennen
+    const wp = this.map.weatherProfile ?? {};
+    const rainChance = wp.rainChance ?? 0.25;
+    const rainBonus = wp.rainBonus ?? 0.42;
+    // Für dynamischen Spielspaß: höhere effektive Regenwahrscheinlichkeit (außer Maps setzen rainBonus: 0, z. B. Katar)
     const willRain = opts.forceRainScenario === true
       ? true
       : opts.forceRainScenario === false
         ? false
-        : this.rand() < Math.min(0.85, rainChance + 0.42);
+        : this.rand() < Math.min(0.85, rainChance + rainBonus);
 
+    const [minPeak, maxPeak] = wp.peakWetnessRange ?? [0.62, 0.96];
+    const [minDur, maxDur] = wp.rainDurationLapsRange ?? [3.2, 6.0];
     const rainStartLap = willRain ? 2.6 + this.rand() * 2.4 : Infinity;
-    const peakWetness = willRain ? 0.62 + this.rand() * 0.34 : 0;
-    const rainDurationLaps = willRain ? 3.2 + this.rand() * 2.8 : 0;
+    const peakWetness = willRain ? minPeak + this.rand() * (maxPeak - minPeak) : 0;
+    const rainDurationLaps = willRain ? minDur + this.rand() * (maxDur - minDur) : 0;
 
     return {
       state: 'DRY',
       label: WEATHER_STATES.DRY.label,
       wetness: 0, // 0 = knochentrocken, 0.18..0.55 = Niesel, >0.55 = nass
       targetWetness: 0,
-      trackTempC: this.map.weatherProfile?.baseTempC ?? 26,
+      trackTempC: wp.baseTempC ?? 26,
       willRain,
       rainStartLap,
       rainEndLap: willRain ? rainStartLap + rainDurationLaps : Infinity,
       peakWetness,
       forecastText: willRain
         ? `Regen ab ca. Runde ${Math.ceil(rainStartLap)} erwartet`
-        : 'Trocken & sonnig',
+        : (wp.dryForecastText ?? 'Trocken & sonnig'),
       rainIntensity: 0, // 0..1 für Regen-Partikel im Renderer
     };
   }
@@ -866,6 +913,12 @@ export class RaceEngine {
         lastPitDurationSec: null,
         pitCooldownLaps: 0,
         pitExitWaitSec: 0,
+        pitBayProgress: entry.isPlayer
+          ? this.pitBoxStopProgress
+          : (this.teamPitBayProgress.get(entry.team) ?? this.pitBoxStopProgress),
+        pitStopTargetProgress: entry.isPlayer
+          ? this.pitBoxStopProgress
+          : (this.teamPitBayProgress.get(entry.team) ?? this.pitBoxStopProgress),
 
         // Dynamische Renneffekte & Verkehrs-Hysterese
         drsActive: false,
@@ -1916,6 +1969,33 @@ export class RaceEngine {
     }
   }
 
+  _computePitLaneLateral(driver, pitProg) {
+    const targetProg = driver.pitStopTargetProgress ?? driver.pitBayProgress ?? this.pitBoxStopProgress;
+    const pullSpan = 0.065;
+    const dist = pitProg - targetProg;
+    if (driver.inPitBox) return this.pitBoxLatOffsetPx;
+    if (dist < 0 && driver.pitRequested) {
+      const t = clamp(1 + dist / pullSpan, 0, 1);
+      const smooth = t * t * (3 - 2 * t);
+      return lerp(this.pitFastLaneLatOffsetPx, this.pitBoxLatOffsetPx, smooth);
+    }
+    if (dist >= 0 && !driver.pitRequested) {
+      const t = clamp(dist / pullSpan, 0, 1);
+      const smooth = t * t * (3 - 2 * t);
+      return lerp(this.pitBoxLatOffsetPx, this.pitFastLaneLatOffsetPx, smooth);
+    }
+    return this.pitFastLaneLatOffsetPx;
+  }
+
+  _samplePitPose(pitProg, lateralPx) {
+    const pt = this.geometry.pitLane.sampleAtProgress(clamp(pitProg, 0, 1));
+    return {
+      x: pt.x + (-pt.ty) * lateralPx,
+      y: pt.y + pt.tx * lateralPx,
+      angle: pt.angle,
+    };
+  }
+
   _enterPitLane(driver) {
     driver.inPitLane = true;
     driver.inPitBox = false;
@@ -1926,11 +2006,28 @@ export class RaceEngine {
     driver.status = 'PIT_ENTRY';
     driver.lateralOffset = 0;
     driver.targetLateralOffset = 0;
+    driver.pitStopTargetProgress = driver.isPlayer
+      ? this.pitBoxStopProgress
+      : (driver.pitBayProgress ?? this.pitBoxStopProgress);
 
-    const pt = this.geometry.pitLane.sampleAtProgress(0);
-    driver.x = pt.x;
-    driver.y = pt.y;
-    driver.angle = pt.angle;
+    // Falls ein Teamkollege gerade in exakt derselben Bucht steht, leicht dahinter halten
+    if (!driver.isPlayer) {
+      const sameBayBusy = this.drivers.some(
+        (other) =>
+          other.id !== driver.id
+          && other.inPitLane
+          && (other.inPitBox || other.pitRequested)
+          && Math.abs((other.pitStopTargetProgress ?? other.pitProgress) - driver.pitStopTargetProgress) < 0.018
+      );
+      if (sameBayBusy) {
+        driver.pitStopTargetProgress = Math.max(this.pitBayStart * 0.7, driver.pitStopTargetProgress - 0.028);
+      }
+    }
+
+    const pose = this._samplePitPose(0, 0);
+    driver.x = pose.x;
+    driver.y = pose.y;
+    driver.angle = pose.angle;
   }
 
   _updateDriverInPitLane(driver, dt) {
@@ -1938,11 +2035,16 @@ export class RaceEngine {
     const trackLen = this.geometry.track.totalLength;
     const speedRatio = trackLen / Math.max(1, pitLen);
     const pitSpeedPerSec = this.baseLapSpeedProgressPerSec * this.pitSpeedLimitFactor * speedRatio;
+    const stopTarget = driver.pitStopTargetProgress ?? driver.pitBayProgress ?? this.pitBoxStopProgress;
 
-    // Steht gerade in der Box?
+    // Steht gerade am Garagenrand in der eigenen Boxenbucht?
     if (driver.inPitBox) {
       driver.speed = 0;
       driver.speedKmh = 0;
+      const boxPose = this._samplePitPose(driver.pitProgress, this.pitBoxLatOffsetPx);
+      driver.x = boxPose.x;
+      driver.y = boxPose.y;
+      driver.angle = boxPose.angle;
       if (!driver.isPlayer) {
         driver.pitTimerSec -= dt;
         if (driver.pitTimerSec <= 0) {
@@ -1961,7 +2063,7 @@ export class RaceEngine {
     const prevPit = driver.pitProgress;
     const nextPit = prevPit + pitSpeedPerSec * dt;
     driver.pitProgress = clamp(nextPit, 0, 1);
-    driver.speedKmh = Math.round(80); // Authentisches 80 km/h Pit-Lane-Tempolimit in Monaco
+    driver.speedKmh = Math.round(80); // Authentisches 80 km/h Pit-Lane-Tempolimit
 
     // Hauptstrecken-Progress monoton mitführen (kein Phantom-+1.0-Lap-Bug beim Wrap!)
     const entry = this.map.pitEntryProgress ?? 0.892;
@@ -1981,16 +2083,16 @@ export class RaceEngine {
       this._onLapComplete(driver, exactCrossTime);
     }
 
-    // Erreichen der Boxenstopp-Zone
-    if (prevPit < this.pitBoxStopProgress && driver.pitProgress >= this.pitBoxStopProgress && driver.pitRequested) {
-      driver.pitProgress = this.pitBoxStopProgress;
+    // Erreichen der eigenen Boxenbucht (seitlich am Garagenrand parken!)
+    if (prevPit < stopTarget && driver.pitProgress >= stopTarget && driver.pitRequested) {
+      driver.pitProgress = stopTarget;
       driver.inPitBox = true;
       driver.status = 'PIT_BOX';
 
-      const pt = this.geometry.pitLane.sampleAtProgress(this.pitBoxStopProgress);
-      driver.x = pt.x;
-      driver.y = pt.y;
-      driver.angle = pt.angle;
+      const pose = this._samplePitPose(stopTarget, this.pitBoxLatOffsetPx);
+      driver.x = pose.x;
+      driver.y = pose.y;
+      driver.angle = pose.angle;
 
       if (driver.isPlayer) {
         this.playerPitCall.inPitBox = true;
@@ -2037,10 +2139,10 @@ export class RaceEngine {
         driver.pitExitWaitSec = (driver.pitExitWaitSec ?? 0) + dt;
         driver.speed = 0;
         driver.speedKmh = 0;
-        const holdPt = this.geometry.pitLane.sampleAtProgress(0.999);
-        driver.x = holdPt.x;
-        driver.y = holdPt.y;
-        driver.angle = holdPt.angle;
+        const holdPose = this._samplePitPose(0.999, this.pitFastLaneLatOffsetPx);
+        driver.x = holdPose.x;
+        driver.y = holdPose.y;
+        driver.angle = holdPose.angle;
         return;
       }
 
@@ -2058,10 +2160,15 @@ export class RaceEngine {
       return;
     }
 
-    const pt = this.geometry.pitLane.sampleAtProgress(driver.pitProgress);
-    driver.x = pt.x;
-    driver.y = pt.y;
-    driver.angle = pt.angle;
+    // Sanftes Einfädeln von der Einfahrt (0) in die Fast Lane & zur eigenen Bucht
+    const edgeFadeIn = clamp(driver.pitProgress / 0.14, 0, 1);
+    const edgeFadeOut = clamp((1 - driver.pitProgress) / 0.14, 0, 1);
+    const rawLat = this._computePitLaneLateral(driver, driver.pitProgress);
+    const blendedLat = rawLat * Math.min(edgeFadeIn, edgeFadeOut);
+    const pose = this._samplePitPose(driver.pitProgress, blendedLat);
+    driver.x = pose.x;
+    driver.y = pose.y;
+    driver.angle = pose.angle;
   }
 
   _applyNewTyres(driver, compoundId) {

@@ -454,20 +454,24 @@ button:focus-visible {
 .radio-item.warning strong { color: #fbbf24; }
 .radio-item.positive strong { color: #34d399; }
 
-/* Broadcast Flaggen-Banner (sauber im Flow statt absolut mitten im Header!) */
+/* Broadcast Flaggen-Banner (exakt zentriert unter der Top-Bar, nie hinter der Rangliste!) */
 .flag-banner {
+  position: absolute;
+  top: calc(var(--safe-top) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28;
   pointer-events: none;
-  padding: 4px 14px;
+  padding: 5px 16px;
   border-radius: var(--radius-xs);
   font-family: var(--font-display);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
   white-space: nowrap;
-  align-self: flex-start;
-  margin-left: auto;
+  text-align: center;
 }
 
 .flag-banner.yellow {
@@ -2049,9 +2053,11 @@ button:focus-visible {
   }
 
   .flag-banner {
-    margin-left: 0;
+    top: calc(var(--safe-top) + 126px);
+    left: 50%;
+    transform: translateX(-50%);
     font-size: 13.5px;
-    padding: 3px 10px;
+    padding: 4px 12px;
   }
 
   .timing-tower.mobile-open {
@@ -2160,8 +2166,10 @@ button:focus-visible {
   }
 
   .flag-banner {
-    margin-left: auto;
-    font-size: 15px;
+    top: calc(var(--safe-top) + 52px);
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 16px;
   }
 
   .control-deck {
@@ -2337,6 +2345,12 @@ button:focus-visible {
 
   .radio-header-btn {
     padding: 3px 8px;
+  }
+
+  .flag-banner {
+    top: calc(var(--safe-top) + 42px);
+    font-size: 14px;
+    padding: 3px 12px;
   }
 
   .control-deck {

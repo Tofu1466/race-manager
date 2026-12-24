@@ -294,6 +294,9 @@ export class MonacoRenderer {
     this.lastPlayerSpeedKmh = 0;
     this.coastlinePoints = this._buildCoastlinePoints();
     this.extendedHarborPolygon = this._buildExtendedHarborPolygon();
+    this._frameHarborPoly = [];
+    this._frameCoastLine = [];
+    this._frameSouthWall = null;
     this._buildStaticDiorama();
     this._snapCameraToOverview();
   }
@@ -611,16 +614,57 @@ export class MonacoRenderer {
     const w = bounds.right - bounds.left;
     const h = bounds.bottom - bounds.top;
 
-    // Sanfter Küsten-zu-Hügel-Verlauf verankert in Weltkoordinaten
+    // Sanfter Hintergrund-Verlauf verankert in Weltkoordinaten
     const landGrad = ctx.createLinearGradient(bounds.left, bounds.top, bounds.right, bounds.bottom);
-    landGrad.addColorStop(0, '#e3dac8');
+    landGrad.addColorStop(
+      0,
+      pal.landGradStart ?? (this.map.terrainStyle === 'desert' ? '#e5d4b4' : '#e3dac8')
+    );
     landGrad.addColorStop(0.5, pal.land ?? '#d9d0be');
     landGrad.addColorStop(1, pal.landAccent ?? '#c9bfab');
     ctx.fillStyle = landGrad;
     ctx.fillRect(bounds.left, bounds.top, w, h);
 
     ctx.save();
-    if (this.map.terrainStyle === 'urban') {
+    if (this.map.terrainStyle === 'desert') {
+      const isNight = Boolean(this.map.isNightRace);
+      // Sanfte Wüstendünen-Wellen (Lusail / Katar)
+      ctx.strokeStyle = isNight
+        ? 'rgba(148, 163, 184, 0.08)'
+        : 'rgba(154, 122, 74, 0.14)';
+      ctx.lineWidth = isNight ? 2.5 : 3;
+      const x0 = bounds.left - 80;
+      const x1 = bounds.right + 80;
+      for (let i = -3; i < 14; i++) {
+        const yBase = 20 + i * 94;
+        if (yBase < bounds.top - 140 || yBase > bounds.bottom + 140) continue;
+        ctx.beginPath();
+        ctx.moveTo(x0, yBase);
+        ctx.bezierCurveTo(
+          x0 + w * 0.3,
+          yBase - 34 + (i % 2) * 18,
+          x0 + w * 0.65,
+          yBase + 38 - (i % 2) * 18,
+          x1,
+          yBase - 12
+        );
+        ctx.stroke();
+      }
+      ctx.fillStyle = isNight
+        ? 'rgba(180, 198, 224, 0.028)'
+        : 'rgba(255, 246, 224, 0.10)';
+      for (let i = -1; i < 8; i++) {
+        const yBase = i * 168;
+        if (yBase < bounds.top - 200 || yBase > bounds.bottom + 200) continue;
+        ctx.beginPath();
+        ctx.moveTo(x0, yBase + 48);
+        ctx.quadraticCurveTo(x0 + w * 0.45, yBase - 24, x1, yBase + 54);
+        ctx.lineTo(x1, yBase + 92);
+        ctx.quadraticCurveTo(x0 + w * 0.45, yBase + 12, x0, yBase + 84);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (this.map.terrainStyle === 'urban') {
       // Feine diagonale Stadtboulevard-Achsen (Baku Boulevard-Raster)
       ctx.strokeStyle = 'rgba(128, 112, 90, 0.10)';
       ctx.lineWidth = 1.6;
@@ -657,7 +701,12 @@ export class MonacoRenderer {
 
   _drawExtendedHarbor(ctx, bounds) {
     const poly = this._buildExtendedHarborPolygon(bounds);
-    if (poly.length < 4) return;
+    if (poly.length < 4) {
+      this._frameHarborPoly = [];
+      this._frameCoastLine = [];
+      this._frameSouthWall = null;
+      return;
+    }
     const pal = this.map.palette ?? {};
     const coast = this.coastlinePoints;
     const first = coast[0];
@@ -765,6 +814,33 @@ export class MonacoRenderer {
     // Grünflächen / Parks (Casino-Gärten, Sainte Dévote, Baku Boulevard etc.)
     this._drawParks(ctx, pal);
 
+    // Optionale Kiesbetten / Auslaufzonen (z. B. Lusail / Katar)
+    if (Array.isArray(this.map.gravelTraps) && this.map.gravelTraps.length > 0) {
+      ctx.save();
+      for (const g of this.map.gravelTraps) {
+        ctx.save();
+        ctx.translate(g.x, g.y);
+        ctx.rotate(g.rot ?? 0);
+        ctx.fillStyle = pal.gravel ?? '#c9b086';
+        ctx.strokeStyle = pal.gravelEdge ?? '#b0966a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, g.rx, g.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Dezente Kiesrillen
+        ctx.strokeStyle = 'rgba(130, 102, 62, 0.22)';
+        ctx.lineWidth = 1.2;
+        for (let r = 0.38; r <= 0.78; r += 0.2) {
+          ctx.beginPath();
+          ctx.ellipse(0, 0, g.rx * r, g.ry * r, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
     // Historische Stadtmauern (z. B. Icherisheher in Baku)
     if (Array.isArray(this.map.cityWalls)) {
       for (const cw of this.map.cityWalls) {
@@ -804,6 +880,38 @@ export class MonacoRenderer {
       }
     }
 
+    // 9. Optionale Flutlichtmasten (subtil angedeutet für Nachtrennen wie Lusail)
+    if (Array.isArray(this.map.floodlights) && this.map.floodlights.length > 0) {
+      const isNight = Boolean(this.map.isNightRace);
+      ctx.save();
+      for (const fl of this.map.floodlights) {
+        const glowRadius = isNight ? 88 : 34;
+        const glow = ctx.createRadialGradient(fl.x, fl.y, 2, fl.x, fl.y, glowRadius);
+        if (isNight) {
+          glow.addColorStop(0, 'rgba(255, 244, 204, 0.20)');
+          glow.addColorStop(0.35, 'rgba(255, 236, 180, 0.08)');
+          glow.addColorStop(1, 'rgba(255, 236, 180, 0)');
+        } else {
+          glow.addColorStop(0, 'rgba(255, 245, 210, 0.36)');
+          glow.addColorStop(1, 'rgba(255, 245, 210, 0)');
+        }
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(fl.x, fl.y, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = isNight ? '#1e293b' : '#334155';
+        ctx.beginPath();
+        ctx.arc(fl.x, fl.y, isNight ? 3.2 : 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isNight ? '#fef08a' : '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(fl.x, fl.y, isNight ? 1.8 : 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     this.staticCanvas = off;
   }
 
@@ -822,11 +930,14 @@ export class MonacoRenderer {
       ctx.closePath();
     }
     ctx.clip('evenodd');
+    const isNight = Boolean(this.map.isNightRace);
     for (let i = 0; i < 650; i++) {
       const x = rand() * this.worldWidth;
       const y = rand() * this.worldHeight;
       const r = 1 + rand() * 2.2;
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(110,96,76,0.07)';
+      ctx.fillStyle = isNight
+        ? (rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.16)')
+        : (rand() > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(110,96,76,0.07)');
       ctx.fillRect(x, y, r, r);
     }
     ctx.restore();
@@ -1026,22 +1137,12 @@ export class MonacoRenderer {
     // Boxenbuchten entlang `pitBoxRange`
     const startP = this.map.pitBoxRange?.start ?? 0.30;
     const endP = this.map.pitBoxRange?.end ?? 0.68;
-    const playerStopP = this.map.pitStopProgress ?? 0.49;
     const bayCount = 10;
-    let closestBayIdx = 0;
-    let closestBayDist = Infinity;
-    for (let i = 0; i < bayCount; i++) {
-      const p = lerp(startP, endP, (i + 0.5) / bayCount);
-      const dist = Math.abs(p - playerStopP);
-      if (dist < closestBayDist) {
-        closestBayDist = dist;
-        closestBayIdx = i;
-      }
-    }
+    const playerBayP = this._getPlayerPitBayProgress();
     for (let i = 0; i < bayCount; i++) {
       const p = lerp(startP, endP, (i + 0.5) / bayCount);
       const s = this.geometry.pitLane.sampleAtProgress(p);
-      const isPlayerBay = i === closestBayIdx;
+      const isPlayerBay = Math.abs(p - playerBayP) < 1e-6;
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(s.angle);
@@ -1623,6 +1724,24 @@ export class MonacoRenderer {
     }
   }
 
+  _getPlayerPitBayProgress() {
+    const startP = this.map.pitBoxRange?.start ?? 0.30;
+    const endP = this.map.pitBoxRange?.end ?? 0.68;
+    const playerStopP = this.map.pitStopProgress ?? 0.49;
+    const bayCount = 10;
+    let bestP = lerp(startP, endP, 0.5);
+    let bestDist = Infinity;
+    for (let i = 0; i < bayCount; i++) {
+      const p = lerp(startP, endP, (i + 0.5) / bayCount);
+      const dist = Math.abs(p - playerStopP);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestP = p;
+      }
+    }
+    return bestP;
+  }
+
   _drawDynamicTrackOverlays(ctx, snapshot, weather) {
     const samples = this.geometry.track.samples;
     const tw = this.map.trackWidth ?? 40;
@@ -1665,28 +1784,39 @@ export class MonacoRenderer {
       ctx.restore();
     }
 
-    // 2. Pulsierende Boxenstopp-Markierung für den Spieler
+    // 2. Blau-Gelb blinkende Boxengasse + exakte Spieler-Boxenbucht (wie Safety-Car-Streckenblinken!)
     const pitCallActive = snapshot?.pitCall?.requested || snapshot?.player?.inPitBox;
     if (pitCallActive) {
-      const stopPt = this.geometry.pitLane.sampleAtProgress(this.map.pitStopProgress ?? 0.49);
-      const pulse = 0.55 + Math.sin(this.time * 7.5) * 0.45;
+      const pitSamples = this.geometry.pitLane.samples;
+      const pw = this.map.pitLaneWidth ?? 18;
+      // Wechselt sanft zwischen Blau (#38bdf8) und Gelb (#facc15)
+      const wave = Math.sin(this.time * 5.2);
+      const isBluePhase = wave >= 0;
+      const alpha = 0.22 + Math.abs(wave) * 0.36;
+      const blinkStroke = isBluePhase
+        ? `rgba(56, 189, 248, ${alpha})`
+        : `rgba(250, 204, 21, ${alpha})`;
+
       ctx.save();
-      ctx.translate(stopPt.x, stopPt.y);
-      ctx.rotate(stopPt.angle);
-      ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 + pulse * 0.55})`;
-      ctx.fillStyle = `rgba(56, 189, 248, ${0.14 + pulse * 0.20})`;
-      ctx.lineWidth = 2.4;
-      roundRectPath(ctx, -15, -12, 30, 24, 3);
-      ctx.fill();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      tracePolyline(ctx, pitSamples, false);
+      ctx.lineWidth = pw + 10;
+      ctx.strokeStyle = blinkStroke;
       ctx.stroke();
-      // Einweisungs-Pfeil
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-6, -4);
-      ctx.lineTo(0, 0);
-      ctx.lineTo(-6, 4);
-      ctx.stroke();
+
+      // Exakte eigene Boxenbucht im Takt hervorheben (keine verschobene Box mehr!)
+      const bayP = this._getPlayerPitBayProgress();
+      const bayPt = this.geometry.pitLane.sampleAtProgress(bayP);
+      ctx.translate(bayPt.x, bayPt.y);
+      ctx.rotate(bayPt.angle);
+      ctx.fillStyle = isBluePhase
+        ? `rgba(56, 189, 248, ${0.18 + Math.abs(wave) * 0.26})`
+        : `rgba(250, 204, 21, ${0.18 + Math.abs(wave) * 0.26})`;
+      ctx.strokeStyle = isBluePhase ? '#38bdf8' : '#facc15';
+      ctx.lineWidth = 2.0;
+      ctx.fillRect(-10, -pw * 0.42, 20, pw * 0.84);
+      ctx.strokeRect(-10, -pw * 0.42, 20, pw * 0.84);
       ctx.restore();
     }
 
@@ -1714,9 +1844,9 @@ export class MonacoRenderer {
       ctx.restore();
     }
 
-    // 5. Boxenstopp-Crew-Figuren bei Spieler-Stopp
+    // 5. Boxenstopp-Crew-Figuren exakt an der eigenen Boxenbucht
     if (snapshot?.player?.inPitBox || snapshot?.pitCall?.requested) {
-      const stopPt = this.geometry.pitLane.sampleAtProgress(this.map.pitStopProgress ?? 0.49);
+      const stopPt = this.geometry.pitLane.sampleAtProgress(this._getPlayerPitBayProgress());
       const anim = snapshot?.player?.inPitBox ? Math.sin(this.time * 22) * 0.8 : 0;
       ctx.save();
       ctx.translate(stopPt.x, stopPt.y);
@@ -2413,17 +2543,18 @@ export class MonacoRenderer {
       ctx.restore();
     }
 
-    // Leichte dunkle Diorama-Vignette
+    // Leichte dunkle Diorama-Vignette (bei Nachtrennen atmosphärischer an den Rändern)
+    const isNight = Boolean(this.map.isNightRace);
     const vig = ctx.createRadialGradient(
       this.viewWidth * 0.5,
       this.viewHeight * 0.5,
-      Math.min(this.viewWidth, this.viewHeight) * 0.36,
+      Math.min(this.viewWidth, this.viewHeight) * (isNight ? 0.30 : 0.36),
       this.viewWidth * 0.5,
       this.viewHeight * 0.5,
       Math.max(this.viewWidth, this.viewHeight) * 0.72
     );
     vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, 'rgba(6, 20, 30, 0.22)');
+    vig.addColorStop(1, isNight ? 'rgba(4, 7, 15, 0.48)' : 'rgba(6, 20, 30, 0.22)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
 

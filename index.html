@@ -120,11 +120,6 @@
             <div id="radioHistory" class="radio-history hidden" role="log" aria-label="Team-Radio-Verlauf"></div>
           </div>
 
-          <!-- Broadcast Flaggen-Banner (erscheint bei SC / Gelber Flagge / Letzter Runde) -->
-          <div id="flagBanner" class="flag-banner hidden" role="status" aria-live="polite">
-            <span id="flagBannerLabel" class="flag-banner-text">SAFETY CAR</span>
-          </div>
-
           <!-- Wegklickbarer Querformat-Hinweis (nur Mobil-Hochformat) -->
           <div id="hudRotateBanner" class="rotate-hint-banner hidden" role="note" aria-label="Querformat-Empfehlung">
             <svg class="rotate-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -139,6 +134,11 @@
             </button>
           </div>
         </div>
+      </div>
+
+      <!-- Broadcast Flaggen-Banner (zentriert unter der Top-Bar, niemals hinter der Rangliste!) -->
+      <div id="flagBanner" class="flag-banner hidden" role="status" aria-live="polite">
+        <span id="flagBannerLabel" class="flag-banner-text">SAFETY CAR</span>
       </div>
 
       <!-- Live-Timing Tower (Desktop fix rechts; Mobil über Tower-Button umschaltbar) -->
@@ -270,7 +270,6 @@
               <button class="start-track-card selected" type="button" data-track-slot="monaco" role="radio" aria-checked="true">
                 <span class="track-slot-head">
                   <span class="track-slot-code">MON</span>
-                  <span class="track-slot-badge live">AKTIV</span>
                 </span>
                 <strong>Monaco</strong>
                 <small>3,337 km · 12 Rd.</small>
@@ -278,18 +277,16 @@
               <button class="start-track-card" type="button" data-track-slot="baku" role="radio" aria-checked="false">
                 <span class="track-slot-head">
                   <span class="track-slot-code">BAK</span>
-                  <span class="track-slot-badge live">AKTIV</span>
                 </span>
                 <strong>Baku</strong>
                 <small>6,003 km · 9 Rd.</small>
               </button>
-              <button class="start-track-card placeholder" type="button" data-track-slot="tba-3" role="radio" aria-checked="false" aria-disabled="true" disabled>
+              <button class="start-track-card" type="button" data-track-slot="qatar" role="radio" aria-checked="false">
                 <span class="track-slot-head">
-                  <span class="track-slot-code">SL3</span>
-                  <span class="track-slot-badge">BALD</span>
+                  <span class="track-slot-code">QAT</span>
                 </span>
-                <strong>Platzhalter 3</strong>
-                <small>Strecke folgt</small>
+                <strong>Qatar</strong>
+                <small>5,419 km · 10 Rd.</small>
               </button>
             </div>
           </div>
