@@ -188,13 +188,13 @@ export function normalizeAngleDiff(target, current) {
 }
 
 export const CAR_COLLISION = Object.freeze({
-  visualScale: 0.84,
-  // Nach Skalierung 0.84: Länge ≈ 18.1 px (-9.07..+9.07), Breite ≈ 9.4 px (-4.70..+4.70)
-  halfAxisOffsetPx: 4.3, // vorderer & hinterer Kapselkreis bei ±4.3 px entlang der Fahrtrichtung
-  circleRadiusPx: 5.0,   // 2 * r = 10.0 px (Breite + Sicherheitsabstand)
-  minFollowGapPx: 23.0,  // Zielabstand beim Hinterherfahren
+  visualScale: 0.78,
+  // Nach Skalierung 0.78: Länge ≈ 16.8 px (-8.4..+8.4), Breite ≈ 8.7 px (-4.37..+4.37)
+  halfAxisOffsetPx: 4.0, // vorderer & hinterer Kapselkreis bei ±4.0 px entlang der Fahrtrichtung
+  circleRadiusPx: 4.5,   // 2 * r = 9.0 px (Breite + Sicherheitsabstand)
+  minFollowGapPx: 25.5,  // Zielabstand beim Hinterherfahren (sanftes Speed-Matching vor Kapsel-Grenze)
   maxSteerSpeedPxPerSec: 22.0, // maximale seitliche Lenkgeschwindigkeit (gegen Jitter/Snaps)
-  maxCurvForAggressivePass: 2.25,
+  maxCurvForAggressivePass: 1.35,
 });
 
 /**
@@ -276,18 +276,18 @@ export function computeTrackCurvatures(samples, windowStep = 3) {
  * Berechnet eine dynamische, geglättete Ideallinie (Außen anbremsen -> Apex innen ->
  * Außen rausbeschleunigen) innerhalb der Streckenbreite als seitlichen Offset in px.
  */
-export function computeRacingLineOffsets(samples, trackWidth = 40, _curvatures = null) {
+export function computeRacingLineOffsets(samples, trackWidth = 44, _curvatures = null) {
   const n = samples.length;
   if (n < 6) {
     return new Float32Array(n);
   }
 
   const maxOff = Math.min(
-    trackWidth * 0.33,
-    Math.max(9.5, trackWidth * 0.5 - CAR_COLLISION.circleRadiusPx - 0.8)
+    trackWidth * 0.34,
+    Math.max(9.5, trackWidth * 0.5 - CAR_COLLISION.circleRadiusPx - 1.0)
   ); // sicher innerhalb der Leitplanke & abgestimmt auf die Fahrzeug-Kapsel
 
-  // 1. Kumulierte Bogenlänge bestimmen und auf gleichmäßige Stützpunkte abtasten
+  // 1. Kumulierte Bogenlänge der Mittellinie bestimmen
   const cumLen = new Float64Array(n + 1);
   for (let i = 0; i < n; i++) {
     const nxt = samples[(i + 1) % n];
@@ -295,119 +295,153 @@ export function computeRacingLineOffsets(samples, trackWidth = 40, _curvatures =
   }
   const totalLen = Math.max(1e-6, cumLen[n]);
 
-  const nodes = clamp(Math.round(totalLen / 11), 220, 420);
-  const cx = new Float64Array(nodes);
-  const cy = new Float64Array(nodes);
-  const nx = new Float64Array(nodes);
-  const ny = new Float64Array(nodes);
-  const nodeCurv = new Float64Array(nodes);
-  const u = new Float64Array(nodes);
-  const ds = totalLen / nodes;
+  // Multi-Scale Pure Minimum-Curvature (alpha = 0):
+  // - Freistehende / langgezogene Kurven (z. B. Baku T1/T2/T3/T4/T16, Monaco T1/T6/T18)
+  //   fahren automatisch klassisch AUSSEN -> INNEN (Apex) -> AUSSEN.
+  // - Schnelle S-Kurven / Knicke (z. B. Baku T18/19, T7–12, Monaco Piscine)
+  //   werden automatisch gerade durchgeschnitten statt unnötig hin- und herzuschlenkern.
+  const runLevel = (nodes, initU, iters, omega) => {
+    const cx = new Float64Array(nodes);
+    const cy = new Float64Array(nodes);
+    const nx = new Float64Array(nodes);
+    const ny = new Float64Array(nodes);
+    const nodeCurv = new Float64Array(nodes);
+    const sustainedCurv = new Float64Array(nodes);
+    const u = initU ? Float64Array.from(initU) : new Float64Array(nodes);
+    const ds = totalLen / nodes;
 
-  let lo = 0;
-  for (let i = 0; i < nodes; i++) {
-    const targetLen = i * ds;
-    while (lo < n - 1 && cumLen[lo + 1] < targetLen) lo++;
-    const a = samples[lo];
-    const b = samples[(lo + 1) % n];
-    const segLen = Math.max(1e-6, cumLen[lo + 1] - cumLen[lo]);
-    const f = (targetLen - cumLen[lo]) / segLen;
-    const tx = a.tx + (b.tx - a.tx) * f;
-    const ty = a.ty + (b.ty - a.ty) * f;
-    const mag = Math.hypot(tx, ty) || 1;
-    cx[i] = a.x + (b.x - a.x) * f;
-    cy[i] = a.y + (b.y - a.y) * f;
-    nx[i] = -ty / mag;
-    ny[i] = tx / mag;
-  }
-
-  // Lokale Krümmung auf den gleichmäßigen Knoten (für sicheres Kurveninnen-Limit in Haarnadeln)
-  for (let i = 0; i < nodes; i++) {
-    const prev = (i - 2 + nodes) % nodes;
-    const next = (i + 2) % nodes;
-    const a0 = Math.atan2(nx[prev], -ny[prev]);
-    const a1 = Math.atan2(nx[next], -ny[next]);
-    const da = normalizeAngleDiff(a1, a0);
-    nodeCurv[i] = (da / (ds * 4)) * 100;
-  }
-
-  const getInnerCap = (i) => {
-    const k = nodeCurv[i];
-    if (Math.abs(k) < 0.05) return maxOff;
-    const radius = 100 / Math.abs(k);
-    // Verhindert winzige < 14 px Radien in der Fairmont-Haarnadel & Mirabeau
-    return maxOff * clamp((radius - 12) / 28, 0.34, 1.0);
-  };
-
-  // 2. Minimum-Krümmungs-Optimierung (zyklisches Gauss-Seidel für E = Σ||Δ²p||² + α||Δp||² + βu²)
-  // Ergibt außen anbremsen -> Apex innen -> außen rausbeschleunigen ohne Zickzack/Cusp,
-  // und begradigt schnelle Schikanen (z. B. Piscine 15–17) automatisch!
-  const px = (i) => cx[i] + nx[i] * u[i];
-  const py = (i) => cy[i] + ny[i] * u[i];
-  const d2x = new Float64Array(nodes);
-  const d2y = new Float64Array(nodes);
-
-  const iters = 460;
-  const omega = 0.72;
-  const alpha = 0.08;
-  const beta = 0.002;
-  const denom = 6 + 2 * alpha + 2 * beta;
-
-  for (let it = 0; it < iters; it++) {
+    let lo = 0;
     for (let i = 0; i < nodes; i++) {
-      const im = (i - 1 + nodes) % nodes;
-      const ip = (i + 1) % nodes;
-      d2x[i] = px(ip) - 2 * px(i) + px(im);
-      d2y[i] = py(ip) - 2 * py(i) + py(im);
+      const targetLen = i * ds;
+      while (lo < n - 1 && cumLen[lo + 1] < targetLen) lo++;
+      const a = samples[lo];
+      const b = samples[(lo + 1) % n];
+      const segLen = Math.max(1e-6, cumLen[lo + 1] - cumLen[lo]);
+      const f = (targetLen - cumLen[lo]) / segLen;
+      const tx = a.tx + (b.tx - a.tx) * f;
+      const ty = a.ty + (b.ty - a.ty) * f;
+      const mag = Math.hypot(tx, ty) || 1;
+      cx[i] = a.x + (b.x - a.x) * f;
+      cy[i] = a.y + (b.y - a.y) * f;
+      nx[i] = -ty / mag;
+      ny[i] = tx / mag;
     }
 
+    const stepK = Math.max(1, Math.round(22 / ds));
     for (let i = 0; i < nodes; i++) {
-      const im = (i - 1 + nodes) % nodes;
-      const ip = (i + 1) % nodes;
-      const gx = d2x[im] - 2 * d2x[i] + d2x[ip];
-      const gy = d2y[im] - 2 * d2y[i] + d2y[ip];
-      const gBend = gx * nx[i] + gy * ny[i];
-      const gLen = -(d2x[i] * nx[i] + d2y[i] * ny[i]);
-      const g = gBend + alpha * gLen + beta * u[i];
+      const p0 = (i - stepK + nodes) % nodes;
+      const p1 = (i + stepK) % nodes;
+      const da = normalizeAngleDiff(Math.atan2(nx[p1], -ny[p1]), Math.atan2(nx[p0], -ny[p0]));
+      nodeCurv[i] = (da / (ds * stepK * 2)) * 100;
+    }
+    const wS = Math.max(2, Math.round(55 / ds));
+    for (let i = 0; i < nodes; i++) {
+      let sum = 0;
+      for (let j = -wS; j <= wS; j++) {
+        sum += nodeCurv[(i + j + nodes) % nodes];
+      }
+      sustainedCurv[i] = sum / (wS * 2 + 1);
+    }
 
-      let nextU = u[i] - (omega * g) / denom;
+    // Innen-Begrenzung nur gegen Normalen-Umschlag in sehr engen Ecken (verhindert Rückwärtsknicke)
+    const getInnerCap = (i) => {
+      const k = Math.max(Math.abs(nodeCurv[i]) * 0.55, Math.abs(sustainedCurv[i]));
+      if (k < 0.5) return maxOff;
+      const radius = 100 / k;
+      return Math.min(maxOff, Math.max(maxOff * 0.42, radius - 9.0));
+    };
+
+    const clampU = (i, val) => {
       const k = nodeCurv[i];
       const posLim = k > 0 ? getInnerCap(i) : maxOff;
       const negLim = k < 0 ? getInnerCap(i) : maxOff;
-      if (nextU > posLim) nextU = posLim;
-      else if (nextU < -negLim) nextU = -negLim;
-      u[i] = nextU;
+      if (val > posLim) return posLim;
+      if (val < -negLim) return -negLim;
+      return val;
+    };
 
-      const im2 = (im - 1 + nodes) % nodes;
-      const ip2 = (ip + 1) % nodes;
-      d2x[im] = px(i) - 2 * px(im) + px(im2);
-      d2y[im] = py(i) - 2 * py(im) + py(im2);
-      d2x[i] = px(ip) - 2 * px(i) + px(im);
-      d2y[i] = py(ip) - 2 * py(i) + py(im);
-      d2x[ip] = px(ip2) - 2 * px(ip) + px(i);
-      d2y[ip] = py(ip2) - 2 * py(ip) + py(i);
+    const px = (i) => cx[i] + nx[i] * u[i];
+    const py = (i) => cy[i] + ny[i] * u[i];
+    const d2x = new Float64Array(nodes);
+    const d2y = new Float64Array(nodes);
+    const beta = 0.0001;
+    const denom = 6 + 2 * beta;
+
+    for (let it = 0; it < iters; it++) {
+      if (it % 40 === 0) {
+        for (let i = 0; i < nodes; i++) {
+          const im = (i - 1 + nodes) % nodes;
+          const ip = (i + 1) % nodes;
+          d2x[i] = px(ip) - 2 * px(i) + px(im);
+          d2y[i] = py(ip) - 2 * py(i) + py(im);
+        }
+      }
+
+      for (let i = 0; i < nodes; i++) {
+        const im = (i - 1 + nodes) % nodes;
+        const ip = (i + 1) % nodes;
+        const gx = d2x[im] - 2 * d2x[i] + d2x[ip];
+        const gy = d2y[im] - 2 * d2y[i] + d2y[ip];
+        const g = gx * nx[i] + gy * ny[i] + beta * u[i];
+
+        u[i] = clampU(i, u[i] - (omega * g) / denom);
+
+        const im2 = (im - 1 + nodes) % nodes;
+        const ip2 = (ip + 1) % nodes;
+        d2x[im] = px(i) - 2 * px(im) + px(im2);
+        d2y[im] = py(i) - 2 * py(im) + py(im2);
+        d2x[i] = px(ip) - 2 * px(i) + px(im);
+        d2y[i] = py(ip) - 2 * py(i) + py(im);
+        d2x[ip] = px(ip2) - 2 * px(ip) + px(i);
+        d2y[ip] = py(ip2) - 2 * py(ip) + py(i);
+      }
     }
-  }
 
-  // 3. Leichte finale Glättung gegen Mikrokanten an den Box-Limits
-  let buf = u;
+    return { u, clampU, nodes };
+  };
+
+  const upsample = (arr, targetN) => {
+    const out = new Float64Array(targetN);
+    const srcN = arr.length;
+    for (let i = 0; i < targetN; i++) {
+      const fIdx = (i / targetN) * srcN;
+      const i0 = Math.floor(fIdx) % srcN;
+      const i1 = (i0 + 1) % srcN;
+      const frac = fIdx - Math.floor(fIdx);
+      out[i] = arr[i0] + (arr[i1] - arr[i0]) * frac;
+    }
+    return out;
+  };
+
+  const nCoarse = clamp(Math.round(totalLen / 28), 96, 150);
+  const nMid = clamp(Math.round(totalLen / 17), 150, 240);
+  const nFine = clamp(Math.round(totalLen / 11), 220, 380);
+
+  const l1 = runLevel(nCoarse, null, 600, 0.85);
+  const l2 = runLevel(nMid, upsample(l1.u, nMid), 360, 0.78);
+  const l3 = runLevel(nFine, upsample(l2.u, nFine), 240, 0.72);
+
+  // Leichte finale Glättung gegen Mikrokanten an den Box-Limits
+  let buf = l3.u;
   for (let pass = 0; pass < 3; pass++) {
-    const out = new Float64Array(nodes);
-    for (let i = 0; i < nodes; i++) {
-      out[i] =
-        buf[(i - 1 + nodes) % nodes] * 0.25
-        + buf[i] * 0.5
-        + buf[(i + 1) % nodes] * 0.25;
+    const out = new Float64Array(nFine);
+    for (let i = 0; i < nFine; i++) {
+      out[i] = l3.clampU(
+        i,
+        buf[(i - 1 + nFine) % nFine] * 0.25
+          + buf[i] * 0.5
+          + buf[(i + 1) % nFine] * 0.25
+      );
     }
     buf = out;
   }
 
-  // 4. Zurück auf die Original-Spline-Stützpunkte interpolieren
+  // Zurück auf die Original-Spline-Stützpunkte interpolieren
   const result = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const fIdx = (cumLen[i] / totalLen) * nodes;
-    const i0 = Math.floor(fIdx) % nodes;
-    const i1 = (i0 + 1) % nodes;
+    const fIdx = (cumLen[i] / totalLen) * nFine;
+    const i0 = Math.floor(fIdx) % nFine;
+    const i1 = (i0 + 1) % nFine;
     const frac = fIdx - Math.floor(fIdx);
     result[i] = buf[i0] + (buf[i1] - buf[i0]) * frac;
   }
@@ -555,7 +589,7 @@ export class RaceEngine {
     this.curvatures = computeTrackCurvatures(this.geometry.track.samples, 3);
     this.racingLineOffsets = computeRacingLineOffsets(
       this.geometry.track.samples,
-      map.trackWidth ?? 40,
+      map.trackWidth ?? 44,
       this.curvatures
     );
 
@@ -579,16 +613,16 @@ export class RaceEngine {
 
     // Physikalische Fahrzeugabmessungen als 2D-Kapsel & normierte Streckenwerte (Anti-Clipping)
     const trackLen = Math.max(400, this.geometry.track.totalLength);
-    const tw = map.trackWidth ?? 36;
+    const tw = map.trackWidth ?? 44;
     this.carVisualScale = CAR_COLLISION.visualScale;
     this.carCapsuleHalfAxisPx = CAR_COLLISION.halfAxisOffsetPx;
     this.carCapsuleRadiusPx = CAR_COLLISION.circleRadiusPx;
-    this.carMinSepPx = this.carCapsuleRadiusPx * 2; // 10.0 px (Kapselkreis-zu-Kreis)
-    this.carLengthPx = this.carMinSepPx + this.carCapsuleHalfAxisPx * 2; // 18.6 px
+    this.carMinSepPx = this.carCapsuleRadiusPx * 2; // 9.0 px (Kapselkreis-zu-Kreis)
+    this.carLengthPx = this.carMinSepPx + this.carCapsuleHalfAxisPx * 2; // 17.0 px
     this.carLengthProgress = this.carLengthPx / trackLen;
     this.minFollowGapProgress = CAR_COLLISION.minFollowGapPx / trackLen;
-    this.carSideClearancePx = this.carMinSepPx + 1.2; // 11.2 px Überhol-Seitenabstand
-    this.maxTrackLateralPx = Math.max(10.5, tw * 0.5 - this.carCapsuleRadiusPx - 0.8); // ±12.2 px bei trackWidth=36
+    this.carSideClearancePx = this.carMinSepPx + 1.2; // 10.2 px Überhol-Seitenabstand
+    this.maxTrackLateralPx = Math.max(10.5, tw * 0.5 - this.carCapsuleRadiusPx - 0.8); // ±17.7 px (Baku 46) / ±15.7 px (Monaco 42)
 
     this.reset(options);
   }
@@ -754,7 +788,7 @@ export class RaceEngine {
     }
 
     const slotSpacing = 0.0046;
-    const halfTrack = (this.map.trackWidth ?? 36) * 0.5;
+    const halfTrack = (this.map.trackWidth ?? 44) * 0.5;
     const gridLateral = Math.min(this.maxTrackLateralPx * 0.72, halfTrack * 0.42);
 
     return ordered.map((entry, idx) => {
@@ -843,6 +877,7 @@ export class RaceEngine {
         laneLockTimerSec: 0,
         lockedLaneOffset: null,
         overtakeTargetId: null,
+        stuckTimerSec: 0,
         blueFlagActive: false,
         blueFlagTimerSec: 0,
         blueFlagSide: 0,
@@ -1768,7 +1803,14 @@ export class RaceEngine {
 
     driver.stintLaps += deltaProgress;
     const effectiveSpeed = dt > 1e-6 ? deltaProgress / dt : 0;
-    driver.speed = didMove ? effectiveSpeed : Math.min(motion.desiredSpeed, driver.speed * 0.85);
+    if (didMove) {
+      // Beim sanften Speed-Matching weich interpolieren statt harter Sprünge
+      driver.speed = motion.speedMatched
+        ? lerp(driver.speed, effectiveSpeed, clamp(dt * 10, 0.2, 1))
+        : effectiveSpeed;
+    } else {
+      driver.speed = Math.min(motion.desiredSpeed, driver.speed * 0.90);
+    }
     driver.prevSpeedNorm = motion.prevSpeedNorm;
     driver.speedKmh = Math.round(
       clamp((driver.speed / this.baseLapSpeedProgressPerSec) * this.baseTopSpeedKmh * 0.86, 0, this.maxTopSpeedKmh)
@@ -2135,7 +2177,20 @@ export class RaceEngine {
     return minDist;
   }
 
-  _isMovePairwiseSafe(selfId, curProg, curX, curY, curAngle, candProg, candX, candY, candAngle, activeList, minAllowed = this.carMinSepPx) {
+  _isMovePairwiseSafe(
+    selfId,
+    curProg,
+    curX,
+    curY,
+    curAngle,
+    candProg,
+    candX,
+    candY,
+    candAngle,
+    activeList,
+    minAllowed = this.carMinSepPx,
+    selfTotalDistance = null
+  ) {
     const halfAxis = this.carCapsuleHalfAxisPx;
     const isForwardMove = signedProgressDelta(curProg, candProg) > 1e-6;
     const hdx = Math.cos(curAngle);
@@ -2144,15 +2199,25 @@ export class RaceEngine {
       const other = activeList[i];
       if (other.id === selfId || other.dnf || other.finished || other.inPitLane) continue;
       if (Math.abs(signedProgressDelta(candProg, other.progress)) > 0.04) continue;
-      // Ein Auto, das physisch deutlich hinter uns liegt, darf uns beim Vorwärtsfahren nie festklemmen!
       const candDist = capsuleMinDistance(candX, candY, candAngle, other.x, other.y, other.angle, halfAxis);
       if (candDist >= minAllowed) continue;
-      if (isForwardMove && candDist >= minAllowed - 0.55) {
+
+      if (isForwardMove) {
         const alongHeading = (other.x - curX) * hdx + (other.y - curY) * hdy;
-        if (alongHeading < -this.carCapsuleHalfAxisPx * 0.9) {
+        // Ein hinteres Auto darf das vordere niemals blockieren (physisch dahinter ODER kleineres totalDistance im selben Pulk)
+        if (alongHeading < -0.5) {
+          continue;
+        }
+        if (
+          selfTotalDistance !== null
+          && Math.abs(selfTotalDistance - other.totalDistance) < 0.25
+          && other.totalDistance < selfTotalDistance - 1e-5
+          && alongHeading <= this.carCapsuleHalfAxisPx * 0.45
+        ) {
           continue;
         }
       }
+
       const curDist = capsuleMinDistance(curX, curY, curAngle, other.x, other.y, other.angle, halfAxis);
       if (candDist < curDist - 1e-4) {
         return false;
@@ -2243,9 +2308,10 @@ export class RaceEngine {
       }
     }
 
-    // 2. Überhol-Planung & Spur-Lock (bevor Autos bewegt werden)
+    // 2. Überhol-Planung, Spur-Lock, sanftes Speed-Matching & Side-by-Side-Respekt
     for (let i = 0; i < pendingTrackMotion.length; i++) {
       const { driver: chaser, motion } = pendingTrackMotion[i];
+      motion.speedMatched = false;
 
       let closestAhead = null;
       let closestGap = Infinity;
@@ -2277,62 +2343,106 @@ export class RaceEngine {
         }
       }
 
-      if (!closestAhead) continue;
+      if (closestAhead) {
+        const latDiff = Math.abs(chaser.lateralOffset - closestAhead.lateralOffset);
+        const isBlocking = latDiff < minSep * 1.05;
 
-      const latDiff = Math.abs(chaser.lateralOffset - closestAhead.lateralOffset);
-      const isBlocking = latDiff < minSep * 1.02;
-
-      if (closestGap < 0.022 && isBlocking) {
-        chaser.inSlipstream = true;
-      }
-
-      if (!canOvertake) continue;
-
-      const paceDelta = motion.desiredSpeed - closestAhead.speed;
-      const isBlueFlagPass = closestAhead.blueFlagActive || chaser.totalDistance - closestAhead.totalDistance > 0.78;
-      const chaserMode = STRATEGY_MODES[chaser.strategyMode] ?? STRATEGY_MODES.NEUTRAL;
-      const isTightHairpin = motion.absCurv > CAR_COLLISION.maxCurvForAggressivePass && !isBlueFlagPass;
-
-      const difficultyGate = (1 - this.overtakeDifficulty) * 0.65
-        + (motion.inDrsZone ? 0.38 : 0)
-        + (chaser.drsActive ? 0.30 : 0)
-        + (isBlueFlagPass ? 1.0 : 0)
-        + chaserMode.overtakeBonus
-        + clamp((paceDelta / this.baseLapSpeedProgressPerSec) * 5.0, 0, 0.9);
-
-      const wantsPass = !isTightHairpin
-        && (paceDelta > 0 || isBlueFlagPass)
-        && closestGap < minFollow * 2.2
-        && (difficultyGate > 0.48 || paceDelta > this.baseLapSpeedProgressPerSec * 0.08);
-
-      if (wantsPass && chaser.laneLockTimerSec <= 0) {
-        const rightCandidate = clamp(closestAhead.lateralOffset + sideTargetGap, -maxLat, maxLat);
-        const leftCandidate = clamp(closestAhead.lateralOffset - sideTargetGap, -maxLat, maxLat);
-        const rightGapPx = Math.abs(rightCandidate - closestAhead.lateralOffset);
-        const leftGapPx = Math.abs(leftCandidate - closestAhead.lateralOffset);
-        const rightClear = rightGapPx >= minSep + 0.3 && this._isLaneClear(chaser, rightCandidate, closestAhead, active);
-        const leftClear = leftGapPx >= minSep + 0.3 && this._isLaneClear(chaser, leftCandidate, closestAhead, active);
-
-        let chosenOffset = null;
-        if (rightClear && leftClear) {
-          chosenOffset = rightGapPx >= leftGapPx ? rightCandidate : leftCandidate;
-        } else if (rightClear) {
-          chosenOffset = rightCandidate;
-        } else if (leftClear) {
-          chosenOffset = leftCandidate;
+        if (closestGap < 0.022 && isBlocking) {
+          chaser.inSlipstream = true;
         }
 
-        if (chosenOffset !== null) {
-          chaser.lockedLaneOffset = chosenOffset;
-          chaser.laneLockTimerSec = 1.65 + this.rand() * 0.80;
-          chaser.overtakeTargetId = closestAhead.id;
-          chaser.targetLateralOffset = chosenOffset;
+        if (canOvertake) {
+          const paceDelta = motion.desiredSpeed - closestAhead.speed;
+          const isBlueFlagPass = closestAhead.blueFlagActive || chaser.totalDistance - closestAhead.totalDistance > 0.78;
+          const chaserMode = STRATEGY_MODES[chaser.strategyMode] ?? STRATEGY_MODES.NEUTRAL;
+          const isTightHairpin = motion.absCurv > CAR_COLLISION.maxCurvForAggressivePass && !isBlueFlagPass;
+
+          const difficultyGate = (1 - this.overtakeDifficulty) * 0.65
+            + (motion.inDrsZone ? 0.38 : 0)
+            + (chaser.drsActive ? 0.30 : 0)
+            + (isBlueFlagPass ? 1.0 : 0)
+            + chaserMode.overtakeBonus
+            + clamp((paceDelta / this.baseLapSpeedProgressPerSec) * 5.0, 0, 0.9);
+
+          const wantsPass = !isTightHairpin
+            && (paceDelta > 0 || isBlueFlagPass)
+            && closestGap < minFollow * 2.2
+            && (difficultyGate > 0.48 || paceDelta > this.baseLapSpeedProgressPerSec * 0.08);
+
+          if (wantsPass && chaser.laneLockTimerSec <= 0) {
+            const rightCandidate = clamp(closestAhead.lateralOffset + sideTargetGap, -maxLat, maxLat);
+            const leftCandidate = clamp(closestAhead.lateralOffset - sideTargetGap, -maxLat, maxLat);
+            const rightGapPx = Math.abs(rightCandidate - closestAhead.lateralOffset);
+            const leftGapPx = Math.abs(leftCandidate - closestAhead.lateralOffset);
+            const rightClear = rightGapPx >= minSep + 0.3 && this._isLaneClear(chaser, rightCandidate, closestAhead, active);
+            const leftClear = leftGapPx >= minSep + 0.3 && this._isLaneClear(chaser, leftCandidate, closestAhead, active);
+
+            let chosenOffset = null;
+            if (rightClear && leftClear) {
+              chosenOffset = rightGapPx >= leftGapPx ? rightCandidate : leftCandidate;
+            } else if (rightClear) {
+              chosenOffset = rightCandidate;
+            } else if (leftClear) {
+              chosenOffset = leftCandidate;
+            }
+
+            if (chosenOffset !== null) {
+              chaser.lockedLaneOffset = chosenOffset;
+              chaser.laneLockTimerSec = 1.65 + this.rand() * 0.80;
+              chaser.overtakeTargetId = closestAhead.id;
+              chaser.targetLateralOffset = chosenOffset;
+            }
+          }
+        }
+
+        // Sanftes Speed-Matching VOR der Kapsel-Grenze (verhindert Ruckeln & Braking-Spikes!)
+        const hasFreePassLane =
+          chaser.laneLockTimerSec > 0
+          && chaser.lockedLaneOffset !== null
+          && Math.abs(chaser.lockedLaneOffset - closestAhead.lateralOffset) >= minSep * 0.95;
+
+        const followOuter = minFollow * 1.12; // ca. 28 px
+        const followInner = minFollow * 0.72; // ca. 18 px
+        if (isBlocking && !hasFreePassLane && closestGap < followOuter) {
+          const proxT = clamp((followOuter - closestGap) / Math.max(1e-5, followOuter - followInner), 0, 1);
+          const aheadSpeedRef = Math.max(closestAhead.speed, this.baseLapSpeedProgressPerSec * 0.14);
+          // Direkt nach Rennstart nicht künstlich bei 0 einfrieren
+          const startGuard = chaser.totalDistance < 0.04 ? this.baseLapSpeedProgressPerSec * 0.25 : 0;
+          const targetFollowSpeed = Math.max(startGuard, aheadSpeedRef * 0.96);
+          if (motion.desiredSpeed > targetFollowSpeed) {
+            motion.desiredSpeed = lerp(motion.desiredSpeed, targetFollowSpeed, proxT * 0.92);
+            motion.desiredDs = Math.max(0, motion.desiredSpeed * dt);
+            motion.remainingDs = motion.desiredDs;
+            motion.speedMatched = true;
+          }
         }
       }
+
+      // Side-by-Side Respekt: Wenn bereits sauber nebeneinander, nicht blind in den Nachbarn lenken!
+      const sideOverlapWindow = this.carLengthProgress * 1.18;
+      const sideSafeDist = minSep + 0.9;
+      for (const other of active) {
+        if (other.id === chaser.id) continue;
+        const dProg = Math.abs(signedProgressDelta(chaser.progress, other.progress));
+        if (dProg > sideOverlapWindow) continue;
+        const latDiff = chaser.lateralOffset - other.lateralOffset;
+        if (Math.abs(latDiff) < minSep * 0.65) continue; // echt hintereinander, nicht nebeneinander
+        if (latDiff >= 0) {
+          const minAllowedLat = clamp(other.lateralOffset + sideSafeDist, -maxLat, maxLat);
+          if (chaser.targetLateralOffset < minAllowedLat) {
+            chaser.targetLateralOffset = Math.max(chaser.lateralOffset, minAllowedLat);
+          }
+        } else {
+          const maxAllowedLat = clamp(other.lateralOffset - sideSafeDist, -maxLat, maxLat);
+          if (chaser.targetLateralOffset > maxAllowedLat) {
+            chaser.targetLateralOffset = Math.min(chaser.lateralOffset, maxAllowedLat);
+          }
+        }
+      }
+      chaser.targetLateralOffset = clamp(chaser.targetLateralOffset, -maxLat, maxLat);
     }
 
-    // 3. Monotone Forward-Only Bewegung (2 schnelle Sweeps für Überrundungs-Züge!)
-    // Garantiert: ΔtotalDistance >= 0 (KEIN Rückwärts-Teleport!) und 2D-Kapsel-Abstand bleibt erhalten!
+    // 3. Monotone Forward-Only Bewegung (2 Sweeps + unbedingte Entflechtungs-Logik ohne Deadlock!)
     const ordered = [...pendingTrackMotion].sort((a, b) => b.driver.totalDistance - a.driver.totalDistance);
     const maxLatStep = CAR_COLLISION.maxSteerSpeedPxPerSec * dt;
 
@@ -2363,7 +2473,8 @@ export class RaceEngine {
                   candPt.y,
                   candPt.angle,
                   active,
-                  minSep
+                  minSep,
+                  d.totalDistance
                 )
               ) {
                 nextLat = candLat;
@@ -2396,7 +2507,8 @@ export class RaceEngine {
             pt.y,
             pt.angle,
             active,
-            minSep
+            minSep,
+            d.totalDistance
           );
           return { p, pt, ok };
         };
@@ -2462,23 +2574,158 @@ export class RaceEngine {
           m.actualDs += chosenDs;
           m.remainingDs = Math.max(0, m.remainingDs - chosenDs);
           if (chosenDs > 1e-6) anyAdvanced = true;
-        } else if (sweep === 1 && m.actualDs <= 1e-7 && m.desiredDs > 1e-5) {
-          // Sanfte Ausweich-Lenkung, falls das Auto durch eine enge 2-wide-Kurve kurz blockiert war
-          for (const dir of [1, -1]) {
-            const escLat = clamp(d.lateralOffset + dir * maxLatStep, -maxLat, maxLat);
-            if (Math.abs(escLat - d.lateralOffset) < 1e-4) continue;
-            const esc = testMove(0, escLat);
-            if (esc.ok) {
-              d.lateralOffset = escLat;
-              d.x = esc.pt.x;
-              d.y = esc.pt.y;
-              d.angle = esc.pt.angle;
-              break;
-            }
-          }
         }
       }
-      if (!anyAdvanced) break;
+
+      // Ausweich-/Entflechtungs-Logik IMMER für feststeckende Autos ausführen (nie durch vorzeitiges break überspringen!)
+      for (let i = 0; i < ordered.length; i++) {
+        const { driver: d, motion: m } = ordered[i];
+        if (m.actualDs > 1e-7 || m.desiredDs <= 1e-5) continue;
+
+        let closestBlocker = null;
+        let closestDist = Infinity;
+        for (const other of active) {
+          if (other.id === d.id) continue;
+          if (Math.abs(signedProgressDelta(d.progress, other.progress)) > 0.03) continue;
+          const dist = capsuleMinDistance(d.x, d.y, d.angle, other.x, other.y, other.angle, this.carCapsuleHalfAxisPx);
+          if (dist < closestDist) {
+            closestDist = dist;
+            closestBlocker = other;
+          }
+        }
+
+        const preferDir = closestBlocker
+          ? (d.lateralOffset >= closestBlocker.lateralOffset ? 1 : -1)
+          : (d.lateralOffset >= 0 ? -1 : 1);
+
+        let escaped = false;
+        for (const dir of [preferDir, -preferDir]) {
+          const escLat = clamp(d.lateralOffset + dir * maxLatStep, -maxLat, maxLat);
+          if (Math.abs(escLat - d.lateralOffset) < 1e-4) continue;
+          const escPt = this.geometry.track.sampleWithOffset(d.progress, escLat);
+          if (
+            this._isMovePairwiseSafe(
+              d.id,
+              d.progress,
+              d.x,
+              d.y,
+              d.angle,
+              d.progress,
+              escPt.x,
+              escPt.y,
+              escPt.angle,
+              active,
+              minSep,
+              d.totalDistance
+            )
+          ) {
+            d.lateralOffset = escLat;
+            d.x = escPt.x;
+            d.y = escPt.y;
+            d.angle = escPt.angle;
+            // Direkt kleinen Vorwärtsschritt auf freier Spur prüfen
+            const stepDs = Math.min(m.remainingDs, m.desiredDs * 0.65);
+            if (stepDs > 1e-7) {
+              const fwdP = normalizeProgress(d.progress + stepDs, true);
+              const fwdPt = this.geometry.track.sampleWithOffset(fwdP, escLat);
+              if (
+                this._isMovePairwiseSafe(
+                  d.id,
+                  d.progress,
+                  d.x,
+                  d.y,
+                  d.angle,
+                  fwdP,
+                  fwdPt.x,
+                  fwdPt.y,
+                  fwdPt.angle,
+                  active,
+                  minSep,
+                  d.totalDistance
+                )
+              ) {
+                d.progress = fwdP;
+                d.totalDistance += stepDs;
+                d.x = fwdPt.x;
+                d.y = fwdPt.y;
+                d.angle = fwdPt.angle;
+                m.actualDs += stepDs;
+                m.remainingDs = Math.max(0, m.remainingDs - stepDs);
+                anyAdvanced = true;
+              }
+            }
+            escaped = true;
+            break;
+          }
+        }
+        if (escaped) {
+          anyAdvanced = true;
+        }
+      }
+
+      if (!anyAdvanced && sweep === 1) break;
+    }
+
+    // 3b. Notfall-Anti-Stuck-Fallback (GREEN / SAFETY_CAR): Kein unendlicher 0-km/h-Stau mehr!
+    const allowAntiStuck = this.flagState === TRACK_FLAGS.GREEN || this.flagState === TRACK_FLAGS.SAFETY_CAR;
+    if (allowAntiStuck) {
+      for (let i = 0; i < ordered.length; i++) {
+        const { driver: d, motion: m } = ordered[i];
+        const wantsMove = m.desiredSpeed > this.baseLapSpeedProgressPerSec * 0.08;
+        const effSpeed = dt > 1e-6 ? m.actualDs / dt : 0;
+        const isStalled = wantsMove && effSpeed < this.baseLapSpeedProgressPerSec * 0.05;
+
+        if (isStalled) {
+          d.stuckTimerSec = (d.stuckTimerSec ?? 0) + dt;
+        } else {
+          d.stuckTimerSec = Math.max(0, (d.stuckTimerSec ?? 0) - dt * 2.5);
+        }
+
+        if (d.stuckTimerSec > 0.5) {
+          // Spur-Blockade auflösen & sanft mit Sicherheits-Slide am Hindernis vorbeiziehen
+          d.laneLockTimerSec = 0;
+          d.lockedLaneOffset = null;
+          d.overtakeTargetId = null;
+
+          let blocker = null;
+          let bestDist = Infinity;
+          for (const other of active) {
+            if (other.id === d.id) continue;
+            if (Math.abs(signedProgressDelta(d.progress, other.progress)) > 0.03) continue;
+            const dist = capsuleMinDistance(d.x, d.y, d.angle, other.x, other.y, other.angle, this.carCapsuleHalfAxisPx);
+            if (dist < bestDist) {
+              bestDist = dist;
+              blocker = other;
+            }
+          }
+
+          let slideDir = d.lateralOffset >= 0 ? -1 : 1;
+          if (blocker) {
+            if (Math.abs(d.lateralOffset - blocker.lateralOffset) > 0.25) {
+              slideDir = d.lateralOffset > blocker.lateralOffset ? 1 : -1;
+            } else {
+              slideDir = blocker.lateralOffset >= 0 ? -1 : 1;
+            }
+          }
+
+          const slideLat = clamp(d.lateralOffset + slideDir * maxLatStep * 1.45, -maxLat, maxLat);
+          const slideDs = Math.min(Math.max(m.desiredDs, this.baseLapSpeedProgressPerSec * dt * 0.32), Math.max(m.remainingDs, this.baseLapSpeedProgressPerSec * dt * 0.32));
+          const slideProg = normalizeProgress(d.progress + slideDs, true);
+          const slidePt = this.geometry.track.sampleWithOffset(slideProg, slideLat);
+
+          d.progress = slideProg;
+          d.totalDistance += slideDs;
+          d.lateralOffset = slideLat;
+          d.targetLateralOffset = slideLat;
+          d.x = slidePt.x;
+          d.y = slidePt.y;
+          d.angle = slidePt.angle;
+          m.actualDs += slideDs;
+          m.remainingDs = Math.max(0, m.remainingDs - slideDs);
+          // Timer leicht absenken, damit er aktiv bleibt bis das Auto wieder sauber rollt
+          d.stuckTimerSec = 0.38;
+        }
+      }
     }
 
     // 4. Telemetrie/Geschwindigkeit & Runden-/Boxen-Checks finalisieren

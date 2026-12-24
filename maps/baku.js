@@ -46,11 +46,11 @@ const BAKU_TRACK_POINTS = [
   // Turn 7 (90°-Rechtskurve hinauf zur Burgsektion)
   { x: 508, y: 534, corner: 'Turn 7', speedFactor: 0.42 },
   { x: 486, y: 510, speedFactor: 0.46 },
-  // Turns 8–12 (ikonische enge Burgsektion an der Mauer von Icherisheher)
-  { x: 470, y: 482, corner: 'Turn 8', speedFactor: 0.32 },
-  { x: 444, y: 476, corner: 'Turn 9', speedFactor: 0.36 },
-  { x: 422, y: 458, corner: 'Turn 10', speedFactor: 0.38 },
-  { x: 404, y: 440, corner: 'Turn 12', speedFactor: 0.30 },
+  // Turns 8–12 (ikonische enge Burgsektion an der Mauer von Icherisheher, flüssig ohne unnötiges Hin-und-Her)
+  { x: 468, y: 486, corner: 'Turn 8', speedFactor: 0.36 },
+  { x: 446, y: 472, corner: 'Turn 9', speedFactor: 0.42 },
+  { x: 424, y: 458, corner: 'Turn 10', speedFactor: 0.44 },
+  { x: 400, y: 446, corner: 'Turn 12', speedFactor: 0.36 },
   { x: 368, y: 456, speedFactor: 0.58 },
   // Schnelle Bergab-Kurven 13 & 14 entlang der westlichen Stadtboulevards
   { x: 304, y: 488, speedFactor: 0.84 },
@@ -65,10 +65,10 @@ const BAKU_TRACK_POINTS = [
   { x: 402, y: 778, speedFactor: 0.64 },
   // Turns 17–20 (Vollgas-Sektion am Kaspischen Meer entlang auf die Start/Ziel-Gerade)
   { x: 440, y: 734, corner: 'Turn 17', speedFactor: 0.88 },
-  { x: 488, y: 682, speedFactor: 0.94 },
-  { x: 522, y: 640, corner: 'Turn 18', speedFactor: 0.92 },
-  { x: 528, y: 598, corner: 'Turn 19', speedFactor: 0.88 },
-  { x: 594, y: 554, speedFactor: 0.96 },
+  { x: 488, y: 682, speedFactor: 0.95 },
+  { x: 514, y: 644, corner: 'Turn 18', speedFactor: 0.96 },
+  { x: 544, y: 598, corner: 'Turn 19', speedFactor: 0.96 },
+  { x: 594, y: 554, speedFactor: 0.98 },
   { x: 676, y: 500, corner: 'Turn 20', speedFactor: 0.98 },
   { x: 782, y: 452, speedFactor: 1.0 },
   { x: 904, y: 398, speedFactor: 1.0 },
@@ -85,16 +85,16 @@ const pT4 = _p(768, 382);
 const pT5 = _p(626, 448);
 const pT6 = _p(604, 472);
 const pT7 = _p(508, 534);
-const pT8 = _p(470, 482);
-const pT10 = _p(422, 458);
-const pT12 = _p(404, 440);
+const pT8 = _p(468, 486);
+const pT10 = _p(424, 458);
+const pT12 = _p(400, 446);
 const pT13 = _p(250, 526);
 const pT14 = _p(220, 644);
 const pT15 = _p(238, 748);
 const pT16 = _p(358, 804);
 const pT17 = _p(440, 734);
-const pT18 = _p(522, 640);
-const pT19 = _p(528, 598);
+const pT18 = _p(514, 644);
+const pT19 = _p(544, 598);
 const pT20 = _p(676, 500);
 const pPitEntry = _p(916, 392);
 const pPitExit = _p(1134, 158);
@@ -115,7 +115,7 @@ export const bakuMap = {
   baseLapDurationSec: 21.8,
   baseTopSpeedKmh: 334,
   maxTopSpeedKmh: 342,
-  trackWidth: 36,
+  trackWidth: 46,
   kerbWidth: 4.5,
   pitLaneWidth: 18,
   pitSide: 'left', // Boxengasse liegt nördlich (links in Fahrtrichtung) neben Start/Ziel
@@ -207,7 +207,7 @@ export const bakuMap = {
     { name: 'T5/6', num: '5/6', progress: (pT5 + pT6) * 0.5, offset: -32 },
     { name: 'Turn 7', num: '7', progress: pT7, offset: -34 },
     { name: 'Burg', num: '8–11', progress: pT10, offset: -36 },
-    { name: 'Turn 12', num: '12', progress: pT12, offset: -34 },
+    { name: 'Turn 12', num: '12', progress: pT12, offset: 34 },
     { name: 'Turn 13', num: '13', progress: pT13, offset: -36 },
     { name: 'Turn 14', num: '14', progress: pT14, offset: -36 },
     { name: 'Turn 15', num: '15', progress: pT15, offset: -34 },
@@ -386,8 +386,8 @@ export const bakuMap = {
     { x: 882, y: 444, radius: 11, type: 'palm', color: '#60984c' },
     { x: 774, y: 492, radius: 10, type: 'cypress', color: '#335d32' },
     { x: 676, y: 540, radius: 11, type: 'palm', color: '#5c9448' },
-    { x: 580, y: 604, radius: 10, type: 'palm', color: '#629a4e' },
-    { x: 534, y: 672, radius: 10, type: 'cypress', color: '#325a31' },
+    { x: 592, y: 614, radius: 10, type: 'palm', color: '#629a4e' },
+    { x: 546, y: 682, radius: 10, type: 'cypress', color: '#325a31' },
     { x: 478, y: 740, radius: 11, type: 'palm', color: '#5a9146' },
     { x: 416, y: 814, radius: 10, type: 'palm', color: '#5c9448' },
     // Azadliq & Sahil Parks

@@ -266,7 +266,7 @@ export const monacoMap = {
   turnCountLabel: '1–19',
 
   // Realistisches schmales Monaco-Layout mit sauberem Überhol-Korridor
-  trackWidth: 36,
+  trackWidth: 42,
   kerbWidth: 4.5,
   pitLaneWidth: 18,
   pitSpeedLimitFactor: 0.36,

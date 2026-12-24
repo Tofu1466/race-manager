@@ -112,7 +112,7 @@ export class MonacoRenderer {
     this.curvatures = computeCurvatures(this.geometry.track.samples);
     this.racingLineOffsets = computeRacingLineOffsets(
       this.geometry.track.samples,
-      map.trackWidth ?? 40
+      map.trackWidth ?? 44
     );
 
     // Kamera-Zustand (in Weltkoordinaten)
@@ -126,6 +126,7 @@ export class MonacoRenderer {
       y: this.worldHeight * 0.5,
       zoom: 1,
       isPitZoomActive: false,
+      freeMode: false,
     };
 
     // Viewport-Größe & DPR
@@ -184,12 +185,68 @@ export class MonacoRenderer {
 
   setCameraMode(mode) {
     this.cameraMode = mode === 'follow' ? 'follow' : 'overview';
+    this.camera.freeMode = false;
+    return this.cameraMode;
+  }
+
+  resetCameraToMode(mode = this.cameraMode) {
+    this.cameraMode = mode === 'follow' ? 'follow' : 'overview';
+    this.camera.freeMode = false;
     return this.cameraMode;
   }
 
   toggleFollowPlayer() {
+    if (this.camera.freeMode) {
+      this.camera.freeMode = false;
+      return this.cameraMode;
+    }
     this.cameraMode = this.cameraMode === 'follow' ? 'overview' : 'follow';
     return this.cameraMode;
+  }
+
+  isFreeCamera() {
+    return Boolean(this.camera.freeMode);
+  }
+
+  _clampFreeCameraCenter() {
+    const padX = 280;
+    const padY = 240;
+    this.camera.x = clamp(this.camera.x, -padX, this.worldWidth + padX);
+    this.camera.y = clamp(this.camera.y, -padY, this.worldHeight + padY);
+  }
+
+  panByScreenDelta(dx, dy) {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
+    this.camera.freeMode = true;
+    this.camera.isPitZoomActive = false;
+    const z = Math.max(0.1, this.camera.zoom);
+    this.camera.x -= dx / z;
+    this.camera.y -= dy / z;
+    this._clampFreeCameraCenter();
+  }
+
+  zoomAtScreenPoint(sx, sy, factor) {
+    if (!Number.isFinite(factor) || factor <= 0) return this.camera.zoom;
+    const overviewZoom = this._getOverviewZoom();
+    const minZoom = Math.max(0.20, overviewZoom * 0.65);
+    const maxZoom = Math.max(4.5, overviewZoom * 5.2);
+    const oldZoom = this.camera.zoom;
+    const newZoom = clamp(oldZoom * factor, minZoom, maxZoom);
+    if (Math.abs(newZoom - oldZoom) < 1e-5) {
+      this.camera.freeMode = true;
+      this.camera.isPitZoomActive = false;
+      return this.camera.zoom;
+    }
+
+    const worldBefore = this.screenToWorld(sx, sy);
+    this.camera.zoom = newZoom;
+    this.camera.x = worldBefore.x - (sx - this.viewWidth * 0.5) / newZoom;
+    this.camera.y = worldBefore.y - (sy - this.viewHeight * 0.5) / newZoom;
+    this.camera.freeMode = true;
+    this.camera.isPitZoomActive = false;
+    this._clampFreeCameraCenter();
+    return this.camera.zoom;
   }
 
   getCameraMode() {
@@ -231,7 +288,7 @@ export class MonacoRenderer {
     this.curvatures = computeCurvatures(this.geometry.track.samples);
     this.racingLineOffsets = computeRacingLineOffsets(
       this.geometry.track.samples,
-      map.trackWidth ?? 40
+      map.trackWidth ?? 44
     );
     this.particles = [];
     this.lastPlayerSpeedKmh = 0;
@@ -422,9 +479,15 @@ export class MonacoRenderer {
     this.camera.x = center.x;
     this.camera.y = center.y;
     this.camera.zoom = this._getOverviewZoom();
+    this.camera.freeMode = false;
   }
 
   _updateCamera(snapshot, dt) {
+    if (this.camera.freeMode) {
+      this.camera.isPitZoomActive = false;
+      return;
+    }
+
     const overviewZoom = this._getOverviewZoom();
     const overviewCenter = this._getOverviewCenter();
     const player = snapshot?.player;
@@ -1021,7 +1084,7 @@ export class MonacoRenderer {
 
   _drawStaticTrack(ctx, pal) {
     const samples = this.geometry.track.samples;
-    const tw = this.map.trackWidth ?? 40;
+    const tw = this.map.trackWidth ?? 44;
     const kw = this.map.kerbWidth ?? 5;
 
     ctx.save();
@@ -1164,7 +1227,8 @@ export class MonacoRenderer {
 
     // 10. 20 gestaffelte Start-Grid-Boxen
     const slotSpacing = 0.0046;
-    const gridLateral = Math.min(8.5, tw * 0.21);
+    const maxLat = Math.max(10.5, tw * 0.5 - CAR_COLLISION.circleRadiusPx - 0.8);
+    const gridLateral = Math.min(maxLat * 0.72, tw * 0.21);
     ctx.strokeStyle = 'rgba(248, 250, 252, 0.62)';
     ctx.lineWidth = 1.4;
     for (let i = 0; i < 20; i++) {
@@ -1963,7 +2027,7 @@ export class MonacoRenderer {
     const roofPts = samples.filter((s) => isProgressInRange(s.progress, tr));
     if (roofPts.length < 2) return;
 
-    const tw = this.map.trackWidth ?? 40;
+    const tw = this.map.trackWidth ?? 44;
 
     ctx.save();
     ctx.lineCap = 'butt';

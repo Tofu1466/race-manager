@@ -1042,7 +1042,8 @@ function openScorecard(snapshot) {
 // --- Kamera-Button UI ---
 function updateCameraButtonUI() {
   const isFollow = renderer.getCameraMode() === 'follow';
-  dom.cameraLabel.textContent = isFollow ? 'Follow' : 'Übersicht';
+  const baseLabel = isFollow ? 'Follow' : 'Übersicht';
+  dom.cameraLabel.textContent = renderer.isFreeCamera() ? `${baseLabel} ↺` : baseLabel;
 }
 
 // --- Event-Listener ---
@@ -1198,7 +1199,11 @@ dom.btnBoxCall.addEventListener('click', () => {
 });
 
 dom.btnCamera.addEventListener('click', () => {
-  renderer.toggleFollowPlayer();
+  if (renderer.isFreeCamera()) {
+    renderer.resetCameraToMode(renderer.getCameraMode());
+  } else {
+    renderer.toggleFollowPlayer();
+  }
   updateCameraButtonUI();
   dom.btnCamera.blur();
 });
@@ -1247,9 +1252,108 @@ dom.timingTowerRows?.addEventListener('keydown', (e) => {
   setHighlightedDriver(appState.highlightedDriverId === driverId ? null : driverId);
 });
 
-dom.canvas?.addEventListener('pointerdown', () => {
-  if (appState.highlightedDriverId) {
-    setHighlightedDriver(null);
+// --- Freie Kamera: Mausrad-Zoom, Drag-to-Pan & 2-Finger-Pinch-to-Zoom ---
+const canvasPointers = new Map();
+let pinchLastDist = null;
+let pinchLastMid = null;
+let pointerDownMoved = false;
+let pointerDownPos = null;
+
+function getCanvasPoint(e) {
+  const rect = dom.canvas.getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+
+function getTwoPointerMetrics() {
+  const pts = Array.from(canvasPointers.values());
+  if (pts.length < 2) return null;
+  const a = pts[0];
+  const b = pts[1];
+  return {
+    dist: Math.hypot(b.x - a.x, b.y - a.y),
+    mid: { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 },
+  };
+}
+
+dom.canvas?.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const pt = getCanvasPoint(e);
+  const factor = Math.exp(-e.deltaY * 0.0014);
+  renderer.zoomAtScreenPoint(pt.x, pt.y, factor);
+  updateCameraButtonUI();
+}, { passive: false });
+
+dom.canvas?.addEventListener('pointerdown', (e) => {
+  if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+  dom.canvas.setPointerCapture?.(e.pointerId);
+  const pt = getCanvasPoint(e);
+  canvasPointers.set(e.pointerId, pt);
+
+  if (canvasPointers.size === 1) {
+    pointerDownMoved = false;
+    pointerDownPos = pt;
+    pinchLastDist = null;
+    pinchLastMid = null;
+    dom.canvas.classList.add('dragging');
+  } else if (canvasPointers.size === 2) {
+    pointerDownMoved = true;
+    const m = getTwoPointerMetrics();
+    pinchLastDist = m?.dist ?? null;
+    pinchLastMid = m?.mid ?? null;
+  }
+});
+
+dom.canvas?.addEventListener('pointermove', (e) => {
+  if (!canvasPointers.has(e.pointerId)) return;
+  const prev = canvasPointers.get(e.pointerId);
+  const next = getCanvasPoint(e);
+  canvasPointers.set(e.pointerId, next);
+
+  if (canvasPointers.size === 1) {
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    if (!pointerDownMoved && pointerDownPos) {
+      if (Math.hypot(next.x - pointerDownPos.x, next.y - pointerDownPos.y) > 3) {
+        pointerDownMoved = true;
+      }
+    }
+    if (pointerDownMoved) {
+      renderer.panByScreenDelta(dx, dy);
+      updateCameraButtonUI();
+    }
+  } else if (canvasPointers.size >= 2) {
+    const m = getTwoPointerMetrics();
+    if (m && pinchLastDist !== null && pinchLastMid !== null && pinchLastDist > 8) {
+      renderer.panByScreenDelta(m.mid.x - pinchLastMid.x, m.mid.y - pinchLastMid.y);
+      renderer.zoomAtScreenPoint(m.mid.x, m.mid.y, m.dist / pinchLastDist);
+      updateCameraButtonUI();
+    }
+    pinchLastDist = m?.dist ?? null;
+    pinchLastMid = m?.mid ?? null;
+  }
+});
+
+function handleCanvasPointerEnd(e) {
+  const wasTap = canvasPointers.size === 1 && !pointerDownMoved && e.type === 'pointerup';
+  canvasPointers.delete(e.pointerId);
+  if (canvasPointers.size < 2) {
+    pinchLastDist = null;
+    pinchLastMid = null;
+  }
+  if (canvasPointers.size === 0) {
+    dom.canvas.classList.remove('dragging');
+    pointerDownPos = null;
+    if (wasTap && appState.highlightedDriverId) {
+      setHighlightedDriver(null);
+    }
+  }
+}
+
+dom.canvas?.addEventListener('pointerup', handleCanvasPointerEnd);
+dom.canvas?.addEventListener('pointercancel', handleCanvasPointerEnd);
+dom.canvas?.addEventListener('pointerleave', (e) => {
+  if (e.pointerType === 'mouse' && canvasPointers.has(e.pointerId)) {
+    handleCanvasPointerEnd(e);
   }
 });
 
@@ -1297,7 +1401,7 @@ function openDiagModal() {
     tile('CLIPS (>1PX)', sum.severeClipCount, sum.severeClipCount > 0 ? 'bad' : sum.clipCount > 0 ? 'warn' : ''),
     tile('WINKEL-SNAP', sum.angleSnapCount, sum.angleSnapCount > 0 ? 'warn' : ''),
     tile('MAX JUMP', `${sum.maxJumpPx}px`, sum.maxJumpPx > 12 ? 'warn' : ''),
-    tile('MIN DIST', sum.minPairDistPx === null ? '—' : `${sum.minPairDistPx}px`, sum.minPairDistPx !== null && sum.minPairDistPx < 9.5 ? 'bad' : ''),
+    tile('MIN DIST', sum.minPairDistPx === null ? '—' : `${sum.minPairDistPx}px`, sum.minPairDistPx !== null && sum.minPairDistPx < engine.carMinSepPx - 0.5 ? 'bad' : ''),
     tile('MAX CLIP', `${sum.worstClipDepthPx}px`, sum.worstClipDepthPx > 1.0 ? 'bad' : sum.worstClipDepthPx > 0.2 ? 'warn' : ''),
     tile('SUBSTEPS', sum.framesChecked, ''),
   ].join('');
@@ -1442,7 +1546,11 @@ window.addEventListener('keydown', (e) => {
       setAppState('tutorial');
     }
   } else if (e.code === 'KeyC' && appState.screen === 'playing') {
-    renderer.toggleFollowPlayer();
+    if (renderer.isFreeCamera()) {
+      renderer.resetCameraToMode(renderer.getCameraMode());
+    } else {
+      renderer.toggleFollowPlayer();
+    }
     updateCameraButtonUI();
   } else if (e.code === 'KeyF') {
     toggleFullscreen();
